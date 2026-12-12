@@ -55,6 +55,10 @@ with tempfile.TemporaryDirectory(prefix="compdb check ") as temp:
     moved = json.loads(run("remap", "examples/debug.json", "/work", "/new root"))
     assert moved[0]["arguments"][1] == "-I/new root/include"
     assert run("remap", merged, str(source), "/new", fail=True) == ""
+    wrong = source / "wrong.json"
+    wrong.write_text(json.dumps([{"file": str(source), "directory": str(source),
+                                  "arguments": ["cc", "app.c"]}]), encoding="utf-8")
+    assert run("check", wrong, "--files", fail=True) == ""
     (source / "app.c").unlink()
     assert run("check", merged, "--files", fail=True) == ""
 print("PASS: CMake/Ninja Debug and Release records match, including paths with spaces.")

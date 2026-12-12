@@ -24,18 +24,21 @@ async fn run(args : ArrayView[String]) -> Unit {
       let mut missing = 0
       for i, row in records {
         let file = @compdb.source_path(row)
-        if !@fs.exists(row.directory) {
+        if !@fs.exists(row.directory) ||
+          @fs.kind(row.directory, follow_symlink=true) != Directory {
           @stdio.stderr.text.write(
-            "entry \{i+1}: missing directory \{row.directory}\n",
+            "entry \{i+1}: not a directory or missing \{row.directory}\n",
           )
           missing += 1
         }
-        if !@fs.exists(file) {
-          @stdio.stderr.text.write("entry \{i+1}: missing file \{file}\n")
+        if !@fs.exists(file) || @fs.kind(file, follow_symlink=true) != Regular {
+          @stdio.stderr.text.write(
+            "entry \{i+1}: not a regular file or missing \{file}\n",
+          )
           missing += 1
         }
       }
-      guard missing == 0 else { fail("\{missing} missing paths") }
+      guard missing == 0 else { fail("\{missing} invalid paths") }
       println("OK: \{records.length()} records")
     }
     ["merge", _, ..] => {
