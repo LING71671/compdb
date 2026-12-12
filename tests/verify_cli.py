@@ -1,0 +1,60 @@
+"""Run the built MoonBit CLI against independent data and reference tools."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+BINARY = ROOT / "_build/wasm/debug/build/cmd/main/main.wasm"
+
+
+def process(*args, cwd=ROOT, data=b"", fail=False):
+    result = subprocess.run([str(arg) for arg in args], cwd=cwd, input=data,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            timeout=45, check=False)
+    if (result.returncode == 0) == fail:
+        raise AssertionError((args, result.returncode,
+                              result.stderr.decode("utf-8", "replace")[:700],
+                              result.stdout.decode("utf-8", "replace")[:350]))
+    return result.stdout
+
+
+def run(*args, **options):
+    return process("moonrun", BINARY, "--", *args, **options).decode("utf-8")
+
+
+if not BINARY.is_file():
+    raise SystemExit("Run moon build --target wasm first.")
+
+
+with tempfile.TemporaryDirectory(prefix="compdb check ") as temp:
+    source = Path(temp)
+    (source / "app.c").write_text("int main(void) { return 0; }\n", encoding="utf-8")
+    (source / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.16)\n"
+        "project(example C)\nadd_executable(demo app.c)\n", encoding="utf-8")
+    paths, rows = [], []
+    for config in ("Debug", "Release"):
+        build_dir = source / config
+        process("cmake", "-S", source, "-B", build_dir, "-G", "Ninja",
+                "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", f"-DCMAKE_BUILD_TYPE={config}")
+        path = build_dir / "compile_commands.json"
+        paths.append(path)
+        entries = json.loads(path.read_text(encoding="utf-8-sig"))
+        assert entries and all("command" in row for row in entries)
+        rows.extend(entries)
+        assert "OK" in run("check", path, "--files")
+    result = json.loads(run("merge", *paths, paths[0]))
+    assert result == rows and len(result) == 2, result
+    merged = source / "combined.json"
+    merged.write_text(json.dumps(result), encoding="utf-8")
+    report = json.loads(run("stats", merged))
+    assert report["source_files"] == 1 and len(report["files_with_variants"]) == 1, report
+    moved = json.loads(run("remap", "examples/debug.json", "/work", "/new root"))
+    assert moved[0]["arguments"][1] == "-I/new root/include"
+    assert run("remap", merged, str(source), "/new", fail=True) == ""
+    (source / "app.c").unlink()
+    assert run("check", merged, "--files", fail=True) == ""
+print("PASS: CMake/Ninja Debug and Release records match, including paths with spaces.")
