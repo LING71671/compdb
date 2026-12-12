@@ -1,0 +1,25 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "LING71671/compdb"
+
+// Values
+pub fn encode(Array[Entry]) -> String
+
+pub fn merge(Array[Array[Entry]]) -> Array[Entry]
+
+pub fn parse(String) -> Array[Entry] raise
+
+// Errors
+
+// Types and methods
+pub struct Entry {
+  directory : String
+  file : String
+  output : String?
+  arguments : Array[String]?
+  command : String?
+  // private fields
+}
+
+// Type aliases
+
+// Traits
