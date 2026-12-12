@@ -10,11 +10,15 @@ pub fn encode(Array[Entry]) -> String
 
 pub fn merge(Array[Array[Entry]]) -> Array[Entry]
 
+pub fn normalize_entry(Entry, Quoting) -> Entry raise
+
 pub fn parse(String) -> Array[Entry] raise
 
 pub fn remap(Array[Entry], String, String) -> Array[Entry] raise
 
 pub fn source_path(Entry) -> String
+
+pub fn split_command(String, Quoting) -> Array[String] raise
 
 pub fn stats(Array[Entry]) -> Report
 
@@ -28,6 +32,11 @@ pub struct Entry {
   arguments : Array[String]?
   command : String?
   // private fields
+}
+
+pub(all) enum Quoting {
+  Windows
+  Posix
 }
 
 #derive(@json.ToJson)
