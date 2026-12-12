@@ -1,0 +1,14 @@
+[
+  {
+    "directory": "/work/release",
+    "file": "/work/src/hello.c",
+    "arguments": [
+      "cc",
+      "-I/work/include",
+      "-O3",
+      "-c",
+      "/work/src/hello.c"
+    ],
+    "output": "/work/release/hello.o"
+  }
+]

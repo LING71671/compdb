@@ -1,0 +1,8 @@
+import {
+  "LING71671/compdb",
+  "moonbitlang/core/env",
+  "moonbitlang/core/async/stdio",
+  "moonbitlang/core/async/fs",
+}
+
+pkgtype(kind: "executable")

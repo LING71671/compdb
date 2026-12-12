@@ -1,6 +1,10 @@
 // Generated using `moon info`, DON'T EDIT IT
 package "LING71671/compdb"
 
+import {
+  "moonbitlang/core/json",
+}
+
 // Values
 pub fn encode(Array[Entry]) -> String
 
@@ -12,6 +16,8 @@ pub fn remap(Array[Entry], String, String) -> Array[Entry] raise
 
 pub fn source_path(Entry) -> String
 
+pub fn stats(Array[Entry]) -> Report
+
 // Errors
 
 // Types and methods
@@ -22,6 +28,16 @@ pub struct Entry {
   arguments : Array[String]?
   command : String?
   // private fields
+}
+
+#derive(@json.ToJson)
+pub struct Report {
+  records : Int32
+  unique_commands : Int32
+  exact_repeats : Int32
+  source_files : Int32
+  files_with_variants : Array[String]
+  shell_commands : Int32
 }
 
 // Type aliases

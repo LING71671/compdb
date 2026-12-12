@@ -1,0 +1,3 @@
+[
+  {"directory": "examples", "file": "hello.c", "arguments": ["cc", "-c", "hello.c"]}
+]
