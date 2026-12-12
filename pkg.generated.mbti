@@ -8,6 +8,10 @@ pub fn merge(Array[Array[Entry]]) -> Array[Entry]
 
 pub fn parse(String) -> Array[Entry] raise
 
+pub fn remap(Array[Entry], String, String) -> Array[Entry] raise
+
+pub fn source_path(Entry) -> String
+
 // Errors
 
 // Types and methods
