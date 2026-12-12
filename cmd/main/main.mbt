@@ -4,7 +4,10 @@ let usage =
   #|  stats FILE                   Describe records, duplicates and build variants
   #|  check FILE [--files]         Validate JSON and optionally check local paths
   #|  merge FILE [FILE ...]        Write a deduplicated database to stdout
-  #|  remap FILE OLD_DIR NEW_DIR   Relocate recognized absolute paths on stdout
+  #|  plan  FILE OLD_DIR NEW_DIR [--syntax windows|posix]    Preview changes and blockers
+  #|  remap FILE OLD_DIR NEW_DIR [--syntax windows|posix]    Relocate to stdout
+  #|  normalize FILE --syntax windows|posix                  Convert commands into argv
+  #|Choose the source host's quoting. With no --syntax, shell strings are opaque.
   #|Compiler commands are treated as data and never executed.
 
 ///|
@@ -51,9 +54,36 @@ async fn run(args : ArrayView[String]) -> Unit {
       }
       @stdio.stdout.text.write(@compdb.encode(@compdb.merge(inputs)))
     }
-    ["remap", path, old, dest] => {
+    ["plan" | "remap", path, old, dest, .. rest] => {
+      let quoting = match rest {
+        [] => None
+        ["--syntax", value] => Some(parse_style(value))
+        _ => fail("expected --syntax windows or --syntax posix")
+      }
       let rows = @compdb.parse(@fs.read_text(path))
-      @stdio.stdout.text.write(@compdb.encode(@compdb.remap(rows, old, dest)))
+      if args[0] == "plan" {
+        println(
+          ToJson::to_json(@compdb.plan(rows, old, dest, quoting?)).stringify(
+            indent=2,
+          ),
+        )
+      } else {
+        @stdio.stdout.text.write(
+          @compdb.encode(@compdb.remap(rows, old, dest, quoting?)),
+        )
+      }
+    }
+    ["normalize", path, "--syntax", value] => {
+      let style = parse_style(value)
+      let rows = @compdb.parse(@fs.read_text(path))
+      let output = []
+      for i, row in rows {
+        let normalized = @compdb.normalize_entry(row, style) catch {
+          e => fail("entry \{i+1}: \{e}")
+        }
+        output.push(normalized)
+      }
+      @stdio.stdout.text.write(@compdb.encode(output))
     }
     _ => {
       @stdio.stderr.text.write(usage + "\n")
@@ -69,5 +99,14 @@ async fn main {
       @stdio.stderr.text.write("\{err}\n")
       @env.exit(1)
     }
+  }
+}
+
+///|
+fn parse_style(value : String) -> @compdb.Quoting raise {
+  match value {
+    "windows" => @compdb.Windows
+    "posix" => @compdb.Posix
+    _ => fail("choose the source host syntax: windows or posix")
   }
 }

@@ -1,0 +1,17 @@
+[
+  {
+    "directory": "C:/Work Area/build",
+    "file": "C:/Work Area/app.c",
+    "command": "gcc.exe -I\"C:/Work Area/include\" -o app.o -c \"C:\\Work Area\\app.c\"",
+    "output": "C:/Work Area/build/app.o"
+  },
+  {
+    "directory": "C:/third-party",
+    "file": "other.c",
+    "arguments": [
+      "gcc",
+      "-c",
+      "other.c"
+    ]
+  }
+]

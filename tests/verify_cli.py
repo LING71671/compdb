@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import json
+import os
+import shlex
+import random
 from pathlib import Path
 import subprocess
 import tempfile
@@ -55,6 +58,30 @@ with tempfile.TemporaryDirectory(prefix="compdb check ") as temp:
     moved = json.loads(run("remap", "examples/debug.json", "/work", "/new root"))
     assert moved[0]["arguments"][1] == "-I/new root/include"
     assert run("remap", merged, str(source), "/new", fail=True) == ""
+    syntax = "windows" if os.name == "nt" else "posix"
+    plan = json.loads(run("plan", merged, str(source), "/new"))
+    assert len(plan["review"]) == 2
+    plan = json.loads(run("plan", merged, str(source), "/new", "--syntax", syntax))
+    assert len(plan["changes"]) == 2 and not plan["review"], plan
+    rewritten = json.loads(run("remap", merged, str(source), "/new", "--syntax", syntax))
+    for row in rewritten:
+        assert row["file"] == "/new/app.c"
+        assert "/new/app.c" in row["arguments"]
+        assert all(str(source).replace("\\", "/") not in a.replace("\\", "/") for a in row["arguments"])
+        assert "command" not in row
+    assert run("remap", merged, str(source), "/new", "--syntax", "auto", fail=True) == ""
+    # Exercise quoting independently of the host OS. Never execute fixture commands.
+    rng = random.Random(202612)
+    vectors = []
+    for _ in range(80):
+        argv = ["C:\\Program Files\\cc.exe"]
+        argv += ["".join(rng.choices("abc012 _\\'\"\t项目", k=rng.randint(0, 25))) for _ in range(7)]
+        vectors.append(argv)
+    for style, quote in [("windows", subprocess.list2cmdline), ("posix", shlex.join)]:
+        quoted = source / (style+".json")
+        quoted.write_text(json.dumps([dict(file="a.c", directory="/tmp", command=quote(v)) for v in vectors]), encoding="utf-8")
+        converted = json.loads(run("normalize", quoted, "--syntax", style))
+        assert [x["arguments"] for x in converted] == vectors
     wrong = source / "wrong.json"
     wrong.write_text(json.dumps([{"file": str(source), "directory": str(source),
                                   "arguments": ["cc", "app.c"]}]), encoding="utf-8")
