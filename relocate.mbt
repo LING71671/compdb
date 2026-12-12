@@ -30,24 +30,51 @@ fn root_path(path : String) -> String raise {
 }
 
 ///|
-fn replace_path(path : String, old : String, dest : String) -> String {
+fn replace_path(path : String, old : String, dest : String) -> String raise {
   let name = unix(path)
   if name == old {
     return dest
   }
   if name.has_prefix(old + "/") {
-    return dest + name[old.length():].to_owned()
+    let suffix = name[old.length():]
+    let mut depth = 0
+    for part in suffix.split("/") {
+      match part {
+        "" | "." => ()
+        ".." => {
+          guard depth > 0 else {
+            fail("path leaves the selected prefix through ..")
+          }
+          depth -= 1
+        }
+        _ => depth += 1
+      }
+    }
+    return dest + suffix.to_owned()
   }
   path
 }
 
 ///|
 fn remap_arg(arg : String, old : String, dest : String) -> String raise {
+  if arg.has_prefix("-D") ||
+    arg.has_prefix("-U") ||
+    arg.has_prefix("/D") ||
+    arg.has_prefix("/U") {
+    // Avoid rewriting literal macros. A path under a POSIX /Data or /Users
+    // prefix is still a path when it matches the selected directory.
+    if arg.has_prefix("/") &&
+      (unix(arg) == old || unix(arg).has_prefix(old + "/")) {
+      return replace_path(arg, old, dest)
+    }
+    return arg
+  }
   for
     flag in [
-      "--sysroot=", "--gcc-toolchain=", "-isystem", "-iquote", "-idirafter", "-iframework",
-      "-isysroot", "-include-pch", "-include", "-imacros", "-I", "-L", "-F", "-o",
-      "-MF", "/I", "/Fo", "@",
+      "-fmodule-map-file=", "-fmodules-cache-path=", "-resource-dir=", "-imsvc",
+      "/external:I", "/Fd", "/FI", "/Fp", "--sysroot=", "--gcc-toolchain=", "-isystem",
+      "-iquote", "-idirafter", "-iframework", "-isysroot", "-include-pch", "-include",
+      "-imacros", "-I", "-L", "-F", "-o", "-MF", "/I", "/Fo", "@",
     ] {
     if arg.strip_prefix(flag) is Some(tail) && absolute(unix(tail.to_owned())) {
       return flag + replace_path(tail.to_owned(), old, dest)
@@ -56,43 +83,10 @@ fn remap_arg(arg : String, old : String, dest : String) -> String raise {
   if absolute(unix(arg)) {
     return replace_path(arg, old, dest)
   }
-  if unix(arg).contains(old + "/") &&
-    !arg.has_prefix("-D") &&
-    !arg.has_prefix("/D") {
-    fail("unrecognized embedded path in compiler argument \{arg}")
+  if unix(arg).contains(old + "/") || unix(arg).has_suffix(old) {
+    fail("unrecognized embedded compiler path")
   }
   arg
-}
-
-///|
-/// Apply an explicit path mapping. A shell command remains opaque and is never run.
-pub fn remap(
-  entries : Array[Entry],
-  from : String,
-  dest : String,
-) -> Array[Entry] raise {
-  let old = root_path(from)
-  let target = root_path(dest)
-  let result = []
-  for i, entry in entries {
-    if entry.command is Some(command) && unix(command).contains(old) {
-      fail(
-        "entry \{i+1}: shell command mentions the old path. Supply an arguments array or regenerate this record",
-      )
-    }
-    let obj = entry.raw.copy()
-    obj["directory"] = Json::string(replace_path(entry.directory, old, target))
-    obj["file"] = Json::string(replace_path(entry.file, old, target))
-    if entry.output is Some(output) {
-      obj["output"] = Json::string(replace_path(output, old, target))
-    }
-    if entry.arguments is Some(args) {
-      let arguments = args.map(arg => Json::string(remap_arg(arg, old, target)))
-      obj["arguments"] = Json::array(arguments)
-    }
-    result.push(record(Json::object(obj)))
-  }
-  result
 }
 
 ///|

@@ -14,7 +14,9 @@ pub fn normalize_entry(Entry, Quoting) -> Entry raise
 
 pub fn parse(String) -> Array[Entry] raise
 
-pub fn remap(Array[Entry], String, String) -> Array[Entry] raise
+pub fn plan(Array[Entry], String, String, quoting? : Quoting) -> Plan raise
+
+pub fn remap(Array[Entry], String, String, quoting? : Quoting) -> Array[Entry] raise
 
 pub fn source_path(Entry) -> String
 
@@ -25,6 +27,13 @@ pub fn stats(Array[Entry]) -> Report
 // Errors
 
 // Types and methods
+#derive(@json.ToJson)
+pub struct Change {
+  entry : Int32
+  file : String
+  fields : Array[String]
+}
+
 pub struct Entry {
   directory : String
   file : String
@@ -32,6 +41,14 @@ pub struct Entry {
   arguments : Array[String]?
   command : String?
   // private fields
+}
+
+#derive(@json.ToJson)
+pub struct Plan {
+  records : Int32
+  unchanged : Int32
+  changes : Array[Change]
+  review : Array[Review]
 }
 
 pub(all) enum Quoting {
@@ -47,6 +64,13 @@ pub struct Report {
   source_files : Int32
   files_with_variants : Array[String]
   shell_commands : Int32
+}
+
+#derive(@json.ToJson)
+pub struct Review {
+  entry : Int32
+  file : String
+  reason : String
 }
 
 // Type aliases

@@ -1,0 +1,64 @@
+///|
+test "preflight returns every blocker and keeps unmodified rows distinct" {
+  let rows = @compdb.parse(
+    (
+      #|[{"directory":"/old","file":"ok.cc","arguments":["c++","-I/old/include","ok.cc"]},
+      #| {"directory":"/keep","file":"f.c","arguments":["cc","-I/older","f.c"]},
+      #| {"directory":"/old","file":"x.c","command":"cc /old/x.c"},
+      #| {"directory":"/old","file":"a.c","arguments":["cc","--custom=/old/src","a.c"]},
+      #| {"directory":"/old","file":"/old/../escape.c","arguments":["cc","x.c"]}]
+    ),
+  )
+  let report = @compdb.plan(rows, "/old", "/new")
+  assert_eq(report.records, 5)
+  assert_eq(report.unchanged, 1)
+  assert_eq(report.changes[0].fields, ["directory", "arguments"])
+  assert_eq(report.review.map(issue => issue.entry), [3, 4, 5])
+  assert_true(
+    (Some(@compdb.remap(rows, "/old", "/new")) catch { _ => None }) is None,
+  )
+  assert_eq(rows[0].directory, "/old")
+  let explicit = @compdb.plan(rows, "/old", "/new", quoting=@compdb.Posix)
+  assert_eq(explicit.review.length(), 2)
+  assert_eq(explicit.changes.length(), 2)
+}
+
+///|
+test "opt-in migration converts CMake command strings and keeps macros literal" {
+  let rows = @compdb.parse(
+    (
+      #|[{"directory":"C:/Work Dir/build","file":"C:/Work Dir/src/a.c","command":"gcc.exe -I\"C:/Work Dir/include\" -DROOT=\"C:/Work Dir/raw\" -c \"C:\\Work Dir\\src\\a.c\"","extra":7}]
+    ),
+  )
+  let migrated = @compdb.remap(
+    rows,
+    "C:\\Work Dir",
+    "E:/New",
+    quoting=@compdb.Windows,
+  )
+  assert_eq(migrated[0].command, None)
+  assert_eq(
+    migrated[0].arguments,
+    Some([
+      "gcc.exe", "-IE:/New/include", "-DROOT=C:/Work Dir/raw", "-c", "E:/New/src/a.c",
+    ]),
+  )
+  assert_true(@compdb.encode(migrated).contains("\"extra\": 7"))
+}
+
+///|
+test "relative operands remain unchanged while recognized attached paths move" {
+  let rows = @compdb.parse(
+    (
+      #|[{"directory":"/old","file":"x.c","arguments":["cc","-fmodule-map-file=/old/module.map","@/old/build/args","./x.c","-UOLD","-DNAME=/old/macro"]}]
+    ),
+  )
+  let result = @compdb.remap(rows, "/old", "/new")
+  assert_eq(
+    result[0].arguments,
+    Some([
+      "cc", "-fmodule-map-file=/new/module.map", "@/new/build/args", "./x.c", "-UOLD",
+      "-DNAME=/old/macro",
+    ]),
+  )
+}
