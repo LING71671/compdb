@@ -58,7 +58,19 @@ fn relocate(
   }
   if current.arguments is Some(args) {
     let rewritten = []
+    let mut macro_value = false
     for i, arg in args {
+      // The value of a separate -D or /D is literal, just like -DNAME=...
+      if macro_value {
+        rewritten.push(arg)
+        macro_value = false
+        continue
+      }
+      if i > 0 && (arg == "-D" || arg == "/D") {
+        rewritten.push(arg)
+        macro_value = true
+        continue
+      }
       let value = remap_arg(arg, old, target) catch {
         e => fail("argument \{i+1}: \{e}")
       }

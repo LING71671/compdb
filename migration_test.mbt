@@ -62,3 +62,26 @@ test "relative operands remain unchanged while recognized attached paths move" {
     ]),
   )
 }
+
+///|
+test "split macro definitions stay literal while adjacent include paths move" {
+  let rows = @compdb.parse(
+    (
+      #|[{"directory":"/build","file":"a.c","arguments":["cc","-D","ROOT=/old/data","-I","/old/inc","a.c"]},
+      #| {"directory":"C:/build","file":"b.c","command":"cl /D \"ROOT=C:/src/data dir\" /IC:/src/inc b.c"}]
+    ),
+  )
+  let report = @compdb.plan(rows, "/old", "/new")
+  assert_eq(report.review.length(), 0)
+  assert_eq(report.changes[0].fields, ["arguments"])
+  let posix = @compdb.remap(rows, "/old", "/new")
+  assert_eq(
+    posix[0].arguments,
+    Some(["cc", "-D", "ROOT=/old/data", "-I", "/new/inc", "a.c"]),
+  )
+  let windows = @compdb.remap(rows, "C:/src", "D:/new", quoting=@compdb.Windows)
+  assert_eq(
+    windows[1].arguments,
+    Some(["cl", "/D", "ROOT=C:/src/data dir", "/ID:/new/inc", "b.c"]),
+  )
+}
