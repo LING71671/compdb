@@ -11,19 +11,27 @@ let usage =
   #|Compiler commands are treated as data and never executed.
 
 ///|
+async fn read_database(path : String) -> Array[@compdb.Entry] {
+  let source = @fs.read_text(path)
+  @compdb.parse(source) catch {
+    e => fail("\{path}: \{e}")
+  }
+}
+
+///|
 async fn run(args : ArrayView[String]) -> Unit {
   match args {
     [] | ["--help"] | ["-h"] | ["help"] => println(usage)
     ["stats", path] => {
-      let db = @compdb.parse(@fs.read_text(path))
+      let db = read_database(path)
       println(ToJson::to_json(@compdb.stats(db)).stringify(indent=2))
     }
     ["check", path] => {
-      let records = @compdb.parse(@fs.read_text(path))
+      let records = read_database(path)
       println("OK: \{records.length()} records")
     }
     ["check", path, "--files"] => {
-      let records = @compdb.parse(@fs.read_text(path))
+      let records = read_database(path)
       let mut missing = 0
       for i, row in records {
         let file = @compdb.source_path(row)
@@ -47,10 +55,7 @@ async fn run(args : ArrayView[String]) -> Unit {
     ["merge", _, ..] => {
       let inputs = []
       for path in args[1:] {
-        let rows = @compdb.parse(@fs.read_text(path)) catch {
-          e => fail("\{path}: \{e}")
-        }
-        inputs.push(rows)
+        inputs.push(read_database(path))
       }
       @stdio.stdout.text.write(@compdb.encode(@compdb.merge(inputs)))
     }
@@ -60,7 +65,7 @@ async fn run(args : ArrayView[String]) -> Unit {
         ["--syntax", value] => Some(parse_style(value))
         _ => fail("expected --syntax windows or --syntax posix")
       }
-      let rows = @compdb.parse(@fs.read_text(path))
+      let rows = read_database(path)
       if args[0] == "plan" {
         println(
           ToJson::to_json(@compdb.plan(rows, old, dest, quoting?)).stringify(
@@ -75,7 +80,7 @@ async fn run(args : ArrayView[String]) -> Unit {
     }
     ["normalize", path, "--syntax", value] => {
       let style = parse_style(value)
-      let rows = @compdb.parse(@fs.read_text(path))
+      let rows = read_database(path)
       let output = []
       for i, row in rows {
         let normalized = @compdb.normalize_entry(row, style) catch {

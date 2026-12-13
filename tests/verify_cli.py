@@ -22,14 +22,16 @@ else:
     CLI = ["moonrun", BINARY, "--"]
 
 
-def process(*args, cwd=ROOT, data=b"", fail=False):
+def process(*args, cwd=ROOT, data=b"", fail=False, stderr_contains=()):
     result = subprocess.run([str(arg) for arg in args], cwd=cwd, input=data,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             timeout=45, check=False)
+    stderr = result.stderr.decode("utf-8", "replace")
     if (result.returncode == 0) == fail:
-        raise AssertionError((args, result.returncode,
-                              result.stderr.decode("utf-8", "replace")[:700],
+        raise AssertionError((args, result.returncode, stderr[:700],
                               result.stdout.decode("utf-8", "replace")[:350]))
+    for expected in stderr_contains:
+        assert expected in stderr, (args, stderr)
     return result.stdout
 
 
@@ -60,6 +62,14 @@ with tempfile.TemporaryDirectory(prefix="compdb check ") as temp:
         assert "OK" in run("check", path, "--files")
     result = json.loads(run("merge", *paths, paths[0]))
     assert result == rows and len(result) == 2, result
+    invalid = source / "invalid database.json"
+    invalid.write_text(json.dumps([rows[0], {}]), encoding="utf-8")
+    for args in [
+        ("check", invalid), ("check", invalid, "--files"), ("stats", invalid),
+        ("merge", paths[0], invalid), ("plan", invalid, "/old", "/new"),
+        ("remap", invalid, "/old", "/new"), ("normalize", invalid, "--syntax", "posix"),
+    ]:
+        assert run(*args, fail=True, stderr_contains=(invalid.name, "entry 2")) == ""
     merged = source / "combined.json"
     merged.write_text(json.dumps(result), encoding="utf-8")
     report = json.loads(run("stats", merged))
