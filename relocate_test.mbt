@@ -45,3 +45,22 @@ test "Windows paths and relative compiler operands" {
   )
   assert_eq(moved[0].directory, "F:/new/build")
 }
+
+///|
+test "plan and remap validate both prefixes even with no records" {
+  for
+    invalid in [
+      "", "relative", "/", "C:\\", "D:relative", "/a/./b", "/a/../b", "/a\u0000b",
+    ] {
+    for (old, dest) in [(invalid, "/new"), ("/old", invalid)] {
+      assert_true(
+        (Some(@compdb.plan([], old, dest)) catch { _ => None }) is None,
+      )
+      assert_true(
+        (Some(@compdb.remap([], old, dest)) catch { _ => None }) is None,
+      )
+    }
+  }
+  assert_eq(@compdb.plan([], "/old", "D:\\new\\").records, 0)
+  assert_eq(@compdb.remap([], "/old", "D:\\new\\").length(), 0)
+}

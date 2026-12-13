@@ -17,6 +17,7 @@ fn absolute(path : String) -> Bool {
 
 ///|
 fn root_path(path : String) -> String raise {
+  guard !path.contains_char('\u0000') else { fail("prefix cannot contain NUL") }
   let clean = unix(path).trim_end(chars="/").to_owned()
   guard absolute(clean) else {
     fail("use an absolute directory below the filesystem root for each prefix")
