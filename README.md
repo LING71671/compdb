@@ -17,7 +17,30 @@ moon run cmd/main -- remap examples/cmake-windows.json 'C:/Work Area' 'D:/worksp
 moon run cmd/main -- normalize examples/cmake-windows.json --syntax windows
 ```
 
-第一条检查一个确实存在的源文件。合并命令得到两条记录，分别含 `-g` 和 `-O3`。迁移命令同步调整工作目录、输入、输出和 `-I` 包含目录。 含空格的 CMake 示例里，第一次 `plan` 会把第 1 条记录列入 `review`。指定 Windows 引号规则后，第 1 条可以迁移，第 2 条不变。`normalize` 只将命令字符串转换为参数数组。
+第一条检查一个确实存在的源文件。合并命令得到两条记录，分别含 `-g` 和 `-O3`。迁移命令同步调整工作目录、输入、输出和 `-I` 包含目录。`normalize` 只将命令字符串转换为参数数组。
+
+## 如何读迁移预检报告
+
+以 `examples/cmake-windows.json` 为例。第一次运行 `plan` 时，第 1 条记录的 `command` 含旧路径，工具需要知道如何拆分带空格的参数。此时 `plan` 成功返回报告，`review` 中仍有一项。脚本应检查 `review` 是否为空，单看退出码无法判断能否迁移。
+
+这个示例使用 Windows 引号规则。加上 `--syntax windows` 再运行 `plan`，得到以下结果。
+
+```json
+{
+  "records": 2,
+  "unchanged": 1,
+  "changes": [
+    {
+      "entry": 1,
+      "file": "C:/Work Area/app.c",
+      "fields": ["directory", "file", "output", "arguments", "command"]
+    }
+  ],
+  "review": []
+}
+```
+
+`changes` 中的 `file` 是迁移前的文件名。`fields` 同时列出 `arguments` 和 `command`，表示本例会新增参数数组并移除命令字符串。按相同参数运行 `remap` 后，第 1 条记录的源文件变为 `D:/workspace/app.c`，第 2 条仍在 `C:/third-party` 下。
 
 ## 行为与边界
 
@@ -25,7 +48,8 @@ moon run cmd/main -- normalize examples/cmake-windows.json --syntax windows
 - 合并按首次出现的顺序保留记录。去重时先按顶层键排序，保留自定义字段和不同构建配置。`stats` 按拼出的源文件路径计数，未解析符号链接。
 - `plan` 会列出变更、未变记录数和需人工复核的条目，编号从 1 开始。检查 `review` 即可知道还有哪些记录需要处理。`remap` 遇到任何阻塞项时不输出数据库，成功时将 JSON 写到标准输出。两个命令都不会执行编译命令或修改输入文件。
 - `--syntax` 指的是生成数据库的机器所用的引号规则，可以选择 `windows` 或 `posix`。指定后会将 `command` 转为 `arguments`，若两者共存则先核对一致性。未指定时把命令当作不透明文本。遇到需要改写的命令请显式给出语法，复杂 shell 脚本应由构建系统直接导出参数数组。
-- 前缀匹配区分大小写，有目录边界。支持盘符、绝对路径、`-I`、`-isystem`、`--sysroot=` 等常见选项。宏定义和相对参数按原值保留。可改写 `@` 后的响应文件路径，但不读其内容。无法确定如何处理的内嵌绝对路径会列入复核。
+- 新旧前缀都应是根目录以下的绝对路径，不能包含 `.` 或 `..` 路径分量。前缀匹配区分大小写，有目录边界。支持盘符、绝对路径、`-I`、`-isystem`、`--sysroot=` 等常见选项。可改写 `@` 后的响应文件路径，但不读其内容。无法确定如何处理的内嵌绝对路径会列入复核。
+- 宏定义和相对参数按原值保留。例如从 `/work` 迁往 `/new` 时，`-D ROOT=/work/data` 和 `-DROOT=/work/data` 两种写法都会保留宏值，同一条命令里的 `-I/work/include` 则变为 `-I/new/include`。
 
 完整命令帮助可用 `moon run cmd/main -- --help` 查看。无效参数或输入返回非零退出码，错误写入标准错误流。
 
