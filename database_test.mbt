@@ -35,3 +35,39 @@ test "malformed databases fail before merge" {
     assert_true((Some(@compdb.parse(invalid)) catch { _ => None }) is None)
   }
 }
+
+///|
+test "reject duplicate keys, blank executables and embedded NULs" {
+  for
+    invalid in [
+      (
+        #|[{"directory":"/a","file":"a.c","file":"b.c","command":"cc a.c"}]
+      ),
+      (
+        #|[{"directory":"/a","file":"a.c","arguments":["  ","a.c"]}]
+      ),
+      (
+        #|[{"directory":"/a","file":"a\u0000.c","command":"cc a.c"}]
+      ),
+      (
+        #|[{"directory":"/a","file":"a.c","arguments":["cc","a\u0000.c"]}]
+      ),
+    ] {
+    assert_true((Some(@compdb.parse(invalid)) catch { _ => None }) is None)
+  }
+}
+
+///|
+test "merge retains distinct integer IDs beyond double precision" {
+  let db = @compdb.parse(
+    (
+      #|[{"directory":"/a","file":"a.c","arguments":["cc","","a.c"],"tool":{"id":9007199254740992}},
+      #| {"directory":"/a","file":"a.c","arguments":["cc","","a.c"],"tool":{"id":9007199254740993}}]
+    ),
+  )
+  let merged = @compdb.merge([db, db])
+  assert_eq(merged.length(), 2)
+  assert_true(@compdb.encode([merged[0]]).contains("9007199254740992"))
+  assert_true(@compdb.encode([merged[1]]).contains("9007199254740993"))
+  assert_eq(merged[1].arguments, Some(["cc", "", "a.c"]))
+}
