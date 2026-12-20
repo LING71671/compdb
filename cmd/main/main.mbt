@@ -2,21 +2,27 @@
 let usage =
   #|MoonCompDB — work with Clang JSON compilation databases
   #|  stats FILE                   Describe records, duplicates and build variants
-  #|  check FILE [--files]         Validate JSON and optionally check local paths
+  #|  check FILE [--files] [--json]   Validate all records and optionally check local paths
   #|  merge FILE [FILE ...]        Write a deduplicated database to stdout
   #|  plan  FILE OLD_DIR NEW_DIR [--syntax windows|posix]    Preview changes and blockers
   #|  remap FILE OLD_DIR NEW_DIR [--syntax windows|posix]    Relocate to stdout
   #|  normalize FILE --syntax windows|posix                  Convert commands into argv
   #|Choose the source host's quoting. With no --syntax, shell strings are opaque.
   #|Inspect plan's review array before remapping. A blocked remap writes no database.
+  #|check --json writes a report even on failure. An invalid database exits with status 1.
   #|Compiler commands are treated as data and never executed.
 
 ///|
-fn input_error(path : String, err : Error) -> Failure {
+fn describe_error(err : Error) -> String {
   match err {
-    Failure(message) => Failure("\{path}: \{message}")
-    _ => Failure("\{path}: \{err}")
+    Failure(message) => message
+    _ => err.to_string()
   }
+}
+
+///|
+fn input_error(path : String, err : Error) -> Failure {
+  Failure("\{path}: \{describe_error(err)}")
 }
 
 ///|
@@ -35,32 +41,15 @@ async fn run(args : ArrayView[String]) -> Unit {
       let db = read_database(path)
       println(ToJson::to_json(@compdb.stats(db)).stringify(indent=2))
     }
-    ["check", path] => {
-      let records = read_database(path)
-      println("OK: \{records.length()} records")
-    }
-    ["check", path, "--files"] => {
-      let records = read_database(path)
-      let mut missing = 0
-      for i, row in records {
-        let file = @compdb.source_path(row)
-        if !@fs.exists(row.directory) ||
-          @fs.kind(row.directory, follow_symlink=true) != Directory {
-          @stdio.stderr.text.write(
-            "\{path}: entry \{i+1}: not a directory or missing \{row.directory}\n",
-          )
-          missing += 1
-        }
-        if !@fs.exists(file) || @fs.kind(file, follow_symlink=true) != Regular {
-          @stdio.stderr.text.write(
-            "\{path}: entry \{i+1}: not a regular file or missing \{file}\n",
-          )
-          missing += 1
-        }
-      }
-      guard missing == 0 else { raise Failure("\{missing} invalid paths") }
-      println("OK: \{records.length()} records")
-    }
+    ["check", path]
+    | ["check", path, "--files" | "--json"]
+    | ["check", path, "--files", "--json"]
+    | ["check", path, "--json", "--files"] =>
+      check_database(
+        path,
+        args[2:].contains("--files"),
+        args[2:].contains("--json"),
+      )
     ["merge", _, ..] => {
       let inputs = []
       for path in args[1:] {
@@ -110,11 +99,7 @@ async fn run(args : ArrayView[String]) -> Unit {
 async fn main {
   run(@env.args()[1:]) catch {
     err => {
-      let message = match err {
-        Failure(msg) => msg
-        _ => err.to_string()
-      }
-      @stdio.stderr.text.write(message + "\n")
+      @stdio.stderr.text.write(describe_error(err) + "\n")
       @env.exit(1)
     }
   }

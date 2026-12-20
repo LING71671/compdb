@@ -90,3 +90,27 @@ test "merge ignores nested object order but preserves arrays and the first repre
   assert_eq(report.exact_repeats, 1)
   assert_eq(report.files_with_variants, ["/work/a.c"])
 }
+
+///|
+test "per-record validation retains positions while strict parsing rejects the database" {
+  let input =
+    #|[{},{"directory":"src","file":"a.c","arguments":["cc","a.c"]},
+    #| {"directory":"build","file":"b.c","arguments":["cc",false]},null]
+  let records = @compdb.parse_records(input)
+  assert_eq(records.length(), 4)
+  assert_true(records[0] is Err("expected a non-empty string in directory"))
+  assert_true(records[1] is Ok({ file: "a.c", .. }))
+  assert_true(records[2] is Err("argument 2: expected a string without NUL"))
+  assert_true(records[3] is Err("expected a command object"))
+  assert_true((Some(@compdb.parse(input)) catch { _ => None }) is None)
+}
+
+///|
+test "invalid documents do not produce partial validation results" {
+  for source in ["[", "{}", "[{\"file\":\"a.c\",\"file\":\"b.c\"}]"] {
+    assert_true(
+      (Some(@compdb.parse_records(source)) catch { _ => None }) is None,
+    )
+  }
+  assert_true(@compdb.parse_records("[]").is_empty())
+}

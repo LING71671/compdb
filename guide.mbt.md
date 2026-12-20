@@ -2,7 +2,7 @@
 
 仓库根包 `LING71671/compdb` 只处理内存中的数据。读写文件由调用者负责。下面的示例可在本仓库运行 `moon test guide.mbt.md` 验证。
 
-同一工作区内的其他包可在 `moon.pkg` 的导入列表中加入 `"LING71671/compdb"`，通过 `@compdb` 调用。命令行程序 [cmd/main](cmd/main/main.mbt) 也使用这个包。
+在其他 MoonBit 模块中，先运行 `moon add LING71671/compdb`，再把 `"LING71671/compdb"` 加入目标包 `moon.pkg` 的导入列表。命令行程序 [cmd/main](cmd/main/main.mbt) 也通过 `@compdb` 调用这个包。
 
 ## 合并构建配置
 
@@ -29,6 +29,29 @@ test "merge two configurations and round-trip the database" {
   assert_true(json.contains("\"tool_id\": 17"))
   let saved = @compdb.parse(json)
   assert_eq(saved[1].arguments, Some(["cc", "-O3", "app.c"]))
+}
+```
+
+## 在编辑器中一次显示多条错误
+
+如果只想检查记录结构，可使用 `parse_records`。返回数组与输入按位置对应，每项为 `Ok(Entry)` 或 `Err(String)`。JSON 语法错误、重复键或顶层不是数组时，函数会抛出错误。合并和迁移时继续使用 `parse`，避免遗漏无效记录。
+
+```mbt check
+///|
+test "collect invalid rows without renumbering the valid ones" {
+  let rows = @compdb.parse_records(
+    (
+      #|[{},{"directory":"src","file":"a.c","command":"cc a.c"},false]
+    ),
+  )
+  let invalid = []
+  for i, row in rows {
+    if row is Err(_) {
+      invalid.push(i + 1)
+    }
+  }
+  assert_eq(invalid, [1, 3])
+  assert_true(rows[1] is Ok({ file: "a.c", .. }))
 }
 ```
 

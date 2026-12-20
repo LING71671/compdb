@@ -19,7 +19,34 @@ moon run cmd/main -- normalize examples/cmake-windows.json --syntax windows
 
 第一条检查一个确实存在的源文件。合并命令得到两条记录，分别含 `-g` 和 `-O3`。迁移命令同步调整工作目录、输入、输出和 `-I` 包含目录。`normalize` 只将命令字符串转换为参数数组。
 
-在 MoonBit 项目里调用库时，可直接使用 `@compdb.parse`、`merge`、`plan`、`remap` 和 `encode`。[MoonBit 使用指南](guide.mbt.md) 中的两个示例会随 `moon test` 一起运行。
+在 MoonBit 项目里调用库时，可直接使用 `@compdb.parse`、`merge`、`plan`、`remap` 和 `encode`。[MoonBit 使用指南](guide.mbt.md) 中的示例会随 `moon test` 一起运行。
+
+## 排查 clangd 索引失败
+
+检查本机文件时加上 `--files`。每条记录单独使用自己的 `directory`，所以 Debug 目录下同名的文件不会掩盖 Release 目录里缺失的文件。下面的示例刻意缺少第二条记录所需的 `generated.c`。
+
+```sh
+moon run cmd/main -- check examples/missing.json --files --json
+```
+
+此命令的预期退出码是 1。加上 `--json` 后，即使检查失败也会在标准输出得到完整报告，便于构建脚本一次展示所有问题。
+
+```json
+{
+  "database": "examples/missing.json",
+  "records": 2,
+  "issues": [
+    {
+      "entry": 2,
+      "code": "missing_file",
+      "path": "examples/generated.c",
+      "reason": "source file not found"
+    }
+  ]
+}
+```
+
+`entry` 从 1 开始，保留原始位置。脚本可使用 `code` 分类。记录结构错误为 `invalid_entry`，文件系统检查会区分 `missing_directory`、`not_directory`、`missing_file`、`not_regular_file` 和 `path_error`。整份输入无法读取或解析时，报告中会出现 `read_error` 或 `invalid_database`，省略 `records` 和 `entry`。检查通过时，`issues` 为空，退出码为 0。
 
 ## 如何读迁移预检报告
 
@@ -70,7 +97,7 @@ Windows 下也会改写 [`/LIBPATH:` 链接器搜索目录](https://learn.micros
 - 新旧前缀都应是根目录以下的绝对路径，不能包含 `.` 或 `..` 路径分量。前缀匹配区分大小写，有目录边界。支持盘符、绝对路径、`-I`、`-isystem`、`--sysroot=` 等常见选项。可改写 `@` 后的响应文件路径，但不读其内容。无法确定如何处理的内嵌绝对路径会列入复核。
 - 分开写的宏定义（如 `-D ROOT=/work/data`）也保留原值。复核原因中 `argument 3` 表示参数数组的第三项，编译器名称算第一项。
 
-完整命令帮助可用 `moon run cmd/main -- --help` 查看。无效参数或输入返回非零退出码，错误写入标准错误流。
+完整命令帮助可用 `moon run cmd/main -- --help` 查看。无效参数或输入返回非零退出码。除 `check --json` 的结构化报告外，错误写入标准错误流。
 
 ## 如何验证
 

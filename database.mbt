@@ -46,9 +46,9 @@ fn record(item : Json) -> Entry raise {
   let arguments = match raw.get("arguments") {
     None => None
     Some(Array(values)) => {
-      let args = values.map(arg => {
+      let args = values.mapi((i, arg) => {
         guard arg is String(s) && !s.contains_char('\u0000') else {
-          raise Failure("invalid compiler argument")
+          raise Failure("argument \{i+1}: expected a string without NUL")
         }
         s
       })
@@ -66,21 +66,34 @@ fn record(item : Json) -> Entry raise {
 }
 
 ///|
-pub fn parse(source : String) -> Array[Entry] raise {
+fn database_items(source : String) -> Array[Json] raise {
   let value = @json.parse(
     source,
     reject_duplicate_keys=true,
     preserve_number_repr=true,
   )
   guard value is Array(items) else { raise Failure("expected a JSON array") }
-  let entries = []
-  for i, item in items {
-    let row = record(item) catch {
+  items
+}
+
+///|
+/// Validate each row independently so diagnostics can use its original index.
+/// Malformed JSON, duplicate keys and a non-array root fail the whole document.
+pub fn parse_records(source : String) -> Array[Result[Entry, String]] raise {
+  database_items(source).map(item => {
+    let row = record(item) catch { e => return Err(error_message(e)) }
+    Ok(row)
+  })
+}
+
+///|
+/// Read a complete database. Stop at the first invalid entry, numbered from one.
+pub fn parse(source : String) -> Array[Entry] raise {
+  database_items(source).mapi((i, item) => {
+    record(item) catch {
       e => raise Failure("entry \{i+1}: \{error_message(e)}")
     }
-    entries.push(row)
-  }
-  entries
+  })
 }
 
 ///|

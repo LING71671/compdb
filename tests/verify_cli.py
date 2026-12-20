@@ -25,12 +25,14 @@ else:
     CLI = ["moonrun", BINARY, "--"]
 
 
-def process(*args, cwd=ROOT, data=b"", fail=False, stderr_contains=()):
+def process(*args, cwd=ROOT, data=b"", fail=False, stderr_contains=(), status=None):
     result = subprocess.run([str(arg) for arg in args], cwd=cwd, input=data,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             timeout=45, check=False)
     stderr = result.stderr.decode("utf-8", "replace")
-    if (result.returncode == 0) == fail:
+    if status is None:
+        status = 1 if fail else 0
+    if result.returncode != status:
         raise AssertionError((args, result.returncode, stderr[:700],
                               result.stdout.decode("utf-8", "replace")[:350]))
     for expected in stderr_contains:
@@ -40,6 +42,59 @@ def process(*args, cwd=ROOT, data=b"", fail=False, stderr_contains=()):
 
 def run(*args, **options):
     return process(*CLI, *args, **options).decode("utf-8")
+
+
+def verify_check_reports(root):
+    """A missing source in one build must not be hidden by another build."""
+    root.mkdir()
+    db = root / "compile_commands.json"
+    first = root / "Debug"
+    second = root / "Release"
+    first.mkdir()
+    second.mkdir()
+    source = first / "hello.c"
+    source.write_text("int main(void) {return 0;}\n", encoding="utf-8")
+    args = ["cc", "-c", "hello.c"]
+
+    def check(*flags, status=1):
+        report = json.loads(run("check", db, *flags, status=status))
+        assert report["database"] == str(db), report
+        return report
+
+    assert check("--json")["issues"][0]["code"] == "read_error"
+    for malformed in ("[", "{}", '[{"file":"a","file":"b"}]'):
+        db.write_text(malformed, encoding="utf-8")
+        report = check("--json")
+        assert "records" not in report and len(report["issues"]) == 1
+        assert report["issues"][0]["code"] == "invalid_database"
+
+    rows = [dict(directory=str(first), file="hello.c", arguments=args),
+            dict(directory=str(second), file="hello.c", arguments=args)]
+    db.write_text(json.dumps(rows), encoding="utf-8")
+    assert check("--json", status=0)["issues"] == []
+    missing = check("--json", "--files")
+    assert missing["records"] == 2 and len(missing["issues"]) == 1, missing
+    issue = missing["issues"][0]
+    assert (issue["entry"], issue["code"], issue["path"]) == (
+        2, "missing_file", (second / "hello.c").as_posix()), issue
+    assert check("--files", "--json") == missing
+    shutil.copyfile(source, second / "hello.c")
+    assert check("--files", "--json", status=0)["issues"] == []
+
+    rows.extend([{}, dict(directory=str(root / "absent"), file=str(source), arguments=args),
+                 dict(directory=str(first), file=str(second), arguments=args),
+                 dict(directory=str(source), file=str(source), arguments=args), False])
+    db.write_text(json.dumps(rows), encoding="utf-8")
+    report = check("--files", "--json")
+    assert report["records"] == len(rows)
+    assert [(i["entry"], i["code"]) for i in report["issues"]] == [
+        (3, "invalid_entry"), (4, "missing_directory"), (5, "not_regular_file"),
+        (6, "not_directory"), (7, "invalid_entry")], report
+    assert run("check", db, "--files", status=1, stderr_contains=(
+        "entry 3", "entry 4", "entry 5", "entry 6", "entry 7")) == ""
+    assert run("check", db, "--json", "--json", status=2) == ""
+    assert run("merge", db, status=1, stderr_contains=("entry 3",)) == ""
+    print("PASS: structured diagnostics retain record numbers and resolve each working directory.")
 
 
 def verify_migration_matrix(path):
@@ -87,6 +142,7 @@ if not BINARY.is_file():
 
 
 with tempfile.TemporaryDirectory(prefix="compdb check ") as temp:
+    verify_check_reports(Path(temp) / "check reports")
     verify_migration_matrix(Path(temp) / "path cases.json")
     source = Path(temp) / "original tree"
     include = source / "include dir"

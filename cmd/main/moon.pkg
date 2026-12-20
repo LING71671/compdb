@@ -3,6 +3,7 @@ import {
   "moonbitlang/core/env",
   "moonbitlang/core/async/stdio",
   "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/os_error",
 }
 
 pkgtype(kind: "executable")

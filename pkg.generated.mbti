@@ -14,6 +14,8 @@ pub fn normalize_entry(Entry, Quoting) -> Entry raise
 
 pub fn parse(String) -> Array[Entry] raise
 
+pub fn parse_records(String) -> Array[Result[Entry, String]] raise
+
 pub fn plan(Array[Entry], String, String, quoting? : Quoting) -> Plan raise
 
 pub fn remap(Array[Entry], String, String, quoting? : Quoting) -> Array[Entry] raise
