@@ -2,7 +2,7 @@
 
 仓库根包 `LING71671/compdb` 只处理内存中的数据。读写文件由调用者负责。下面的示例可在本仓库运行 `moon test guide.mbt.md` 验证。
 
-在其他 MoonBit 模块中，先运行 `moon add LING71671/compdb`，再把 `"LING71671/compdb"` 加入目标包 `moon.pkg` 的导入列表。命令行程序 [cmd/main](cmd/main/main.mbt) 也通过 `@compdb` 调用这个包。
+在其他 MoonBit 模块中，先运行 `moon add LING71671/compdb`，再把 `"LING71671/compdb"` 加入目标包 `moon.pkg` 的导入列表。[命令行程序](cmd/internal/cli/cli.mbt) 也通过 `@compdb` 调用这个包。
 
 ## 合并构建配置
 

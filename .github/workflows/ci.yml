@@ -44,4 +44,8 @@ jobs:
         run: |
           moon test --target native --deny-warn
           moon build --target native --release --deny-warn
-          python tests/verify_cli.py --binary ./_build/native/release/build/cmd/main/main.exe
+          python tests/verify_cli.py --binary ./_build/native/release/build/cmd/mooncompdb/mooncompdb.exe
+      - name: Install the CLI from the checkout
+        run: |
+          moon install ./cmd/mooncompdb --bin ./_build/install
+          ./_build/install/mooncompdb check examples/local.json --files --json

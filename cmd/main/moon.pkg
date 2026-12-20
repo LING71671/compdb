@@ -1,9 +1,5 @@
 import {
-  "LING71671/compdb",
-  "moonbitlang/core/env",
-  "moonbitlang/core/async/stdio",
-  "moonbitlang/core/async/fs",
-  "moonbitlang/core/async/os_error",
+  "LING71671/compdb/cmd/internal/cli",
 }
 
 pkgtype(kind: "executable")

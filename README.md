@@ -2,7 +2,19 @@
 
 将 Debug 和 Release 构建目录下的 `compile_commands.json` 合并为一份供 clangd 使用的数据库，保留同一文件的不同编译配置。迁移工作区时，可先查看每条记录要改的字段和阻碍迁移的原因，再生成新的数据库。
 
-## 运行示例
+## 安装
+
+用 MoonBit 工具链从 [Mooncakes](https://mooncakes.io/docs/LING71671/compdb) 安装命令行程序。安装完成后，在包含编译数据库的目录中运行以下命令。
+
+```sh
+moon install LING71671/compdb/cmd/mooncompdb@0.1.0
+mooncompdb --help
+mooncompdb check compile_commands.json --files --json
+```
+
+要在自己的 MoonBit 模块中调用库，请运行 `moon add LING71671/compdb`。下面的[使用指南](https://github.com/LING71671/compdb/blob/main/guide.mbt.md)展示了如何解析记录、合并配置和预检迁移。
+
+## 从源码运行示例
 
 模块 `LING71671/compdb`。已用 MoonBit 1.0.0-rc1 在 Windows 和 Linux 上验证 Wasm 与原生后端。在项目根目录运行以下命令，输出重定向请使用新路径。
 
@@ -19,7 +31,7 @@ moon run cmd/main -- normalize examples/cmake-windows.json --syntax windows
 
 第一条检查一个确实存在的源文件。合并命令得到两条记录，分别含 `-g` 和 `-O3`。迁移命令同步调整工作目录、输入、输出和 `-I` 包含目录。`normalize` 只将命令字符串转换为参数数组。
 
-在 MoonBit 项目里调用库时，可直接使用 `@compdb.parse`、`merge`、`plan`、`remap` 和 `encode`。[MoonBit 使用指南](guide.mbt.md) 中的示例会随 `moon test` 一起运行。
+已经安装命令行程序时，可以把示例中的 `moon run cmd/main --` 换成 `mooncompdb`。两个入口共用同一套实现。库的示例会随 `moon test` 一起运行。
 
 ## 排查 clangd 索引失败
 
@@ -119,7 +131,7 @@ python tests/verify_cli.py
 ```powershell
 moon test --target native --deny-warn
 moon build --target native --release --deny-warn
-python tests/verify_cli.py --binary ./_build/native/release/build/cmd/main/main.exe
+python tests/verify_cli.py --binary ./_build/native/release/build/cmd/mooncompdb/mooncompdb.exe
 ```
 
 [GitHub Actions 工作流](https://github.com/LING71671/compdb/actions/workflows/ci.yml) 在推送到 `main` 或发起拉取请求时，分别在 Ubuntu 和 Windows 上检查格式、公开接口、Wasm 测试及原生测试，并对两种构建产物运行验证脚本。
