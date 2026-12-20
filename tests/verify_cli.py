@@ -4,8 +4,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shlex
 import random
+import shlex
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -13,6 +14,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 arguments = argparse.ArgumentParser(description=__doc__)
 arguments.add_argument("--binary", type=Path, help="test this native executable instead of the Wasm build")
+arguments.add_argument("--clangd", nargs="?", const="clangd", metavar="PATH",
+                       help="also parse the relocated C source with clangd --check")
 options = arguments.parse_args()
 if options.binary:
     BINARY = options.binary.resolve()
@@ -39,16 +42,64 @@ def run(*args, **options):
     return process(*CLI, *args, **options).decode("utf-8")
 
 
+def verify_migration_matrix(path):
+    """Compare preflight and output to explicit expected paths for each operand."""
+    flags = ("", "-I", "-L", "-isystem", "-iquote", "-F", "-MF", "-o", "-include",
+             "-isysroot", "--sysroot=", "/I", "/Fo", "/FI", "/external:I",
+             "/LIBPATH:", "/LibPath:", "@")
+    mappings = ("-fdebug-prefix-map=", "-ffile-prefix-map=", "-fmacro-prefix-map=")
+    count = 0
+    for old, new in [("/work", "/new root"), ("/Users/me/dev", "/other dir"),
+                     ("C:/Work Area", "D:/new"), ("/项目/🌙", "/新项目/🌕")]:
+        cases = []
+        for tail in ("", "/src", "/src/file name.c", "/应用/源.c", "/💡/a.c", "/路径/../folder/a.c"):
+            for flag in flags:
+                cases.append((flag + old + tail, flag + new + tail))
+                cases.append((flag + old + "-backup" + tail,) * 2)
+                if old.startswith("/"):
+                    cases.append((flag + ".." + old + tail,) * 2)
+            for flag in mappings:
+                for recorded in ("", "./src", old + "/original"):
+                    suffix = tail + "=" + recorded
+                    cases.append((flag + old + suffix, flag + new + suffix))
+            for flag in ("-DVALUE=", "/DVALUE="):
+                cases.append((flag + old + tail,) * 2)
+
+        rows = [dict(directory="build", file="a.c", arguments=["cc", arg, "a.c"])
+                for arg, _ in cases]
+        path.write_text(json.dumps(rows), encoding="utf-8")
+        plan = json.loads(run("plan", path, old, new))
+        changed = [dict(entry=i, file="a.c", fields=["arguments"])
+                   for i, (arg, expected) in enumerate(cases, 1) if arg != expected]
+        assert plan == dict(records=len(rows), unchanged=len(rows) - len(changed),
+                            changes=changed, review=[]), (old, plan["review"][:1])
+        result = json.loads(run("remap", path, old, new))
+        assert len(result) == len(cases)
+        for row, (arg, expected) in zip(result, cases):
+            assert row["arguments"] == ["cc", expected, "a.c"], (arg, expected, row)
+        assert json.loads(path.read_bytes()) == rows
+        count += len(rows)
+    print(f"PASS: preflight and output agree on {count} migration cases.")
+
+
 if not BINARY.is_file():
     raise SystemExit(f"Build the selected CLI first. Missing file {BINARY}")
 
 
 with tempfile.TemporaryDirectory(prefix="compdb check ") as temp:
-    source = Path(temp)
-    (source / "app.c").write_text("int main(void) { return 0; }\n", encoding="utf-8")
+    verify_migration_matrix(Path(temp) / "path cases.json")
+    source = Path(temp) / "original tree"
+    include = source / "include dir"
+    include.mkdir(parents=True)
+    (include / "app.h").write_text("#define DEMO_STATUS 0\n", encoding="utf-8")
+    (source / "app.c").write_text(
+        '#include "app.h"\nint main(void) { return DEMO_STATUS; }\n', encoding="utf-8")
     (source / "CMakeLists.txt").write_text(
         "cmake_minimum_required(VERSION 3.16)\n"
-        "project(example C)\nadd_executable(demo app.c)\n", encoding="utf-8")
+        "project(example C)\nadd_executable(demo app.c)\n"
+        'target_include_directories(demo PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include dir")\n'
+        'target_compile_options(demo PRIVATE "-fdebug-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=/recorded root")\n',
+        encoding="utf-8")
     paths, rows = [], []
     for config in ("Debug", "Release"):
         build_dir = source / config
@@ -69,7 +120,9 @@ with tempfile.TemporaryDirectory(prefix="compdb check ") as temp:
         ("merge", paths[0], invalid), ("plan", invalid, "/old", "/new"),
         ("remap", invalid, "/old", "/new"), ("normalize", invalid, "--syntax", "posix"),
     ]:
-        assert run(*args, fail=True, stderr_contains=(invalid.name, "entry 2")) == ""
+        assert run(*args, fail=True, stderr_contains=(
+            f"{invalid.name}: entry 2: expected a non-empty string in directory",
+        )) == ""
     merged = source / "combined.json"
     merged.write_text(json.dumps(result), encoding="utf-8")
     report = json.loads(run("stats", merged))
@@ -86,9 +139,47 @@ with tempfile.TemporaryDirectory(prefix="compdb check ") as temp:
     for row in rewritten:
         assert row["file"] == "/new/app.c"
         assert "/new/app.c" in row["arguments"]
+        assert any(a in ("-I/new/include dir", "/I/new/include dir", "/new/include dir")
+                   for a in row["arguments"]), row
+        assert "-fdebug-prefix-map=/new=/recorded root" in row["arguments"], row
         assert all(str(source).replace("\\", "/") not in a.replace("\\", "/") for a in row["arguments"])
         assert "command" not in row
     assert run("remap", merged, str(source), "/new", "--syntax", "auto", fail=True) == ""
+
+    # Check the relocated database against a second tree, without executing its commands.
+    destination = Path(temp) / "relocated tree"
+    shutil.copytree(include, destination / include.name)
+    shutil.copyfile(source / "app.c", destination / "app.c")
+    for config in ("Debug", "Release"):
+        (destination / config).mkdir()
+    relocated = destination / "compile_commands.json"
+    relocated.write_text(run("remap", merged, source, destination, "--syntax", syntax),
+                         encoding="utf-8")
+    assert "OK" in run("check", relocated, "--files")
+    relocated_report = json.loads(run("stats", relocated))
+    assert relocated_report == {
+        **report, "shell_commands": 0,
+        "files_with_variants": [(destination / "app.c").as_posix()],
+    }, relocated_report
+
+    # A valid first row must not leak to stdout when a later option needs review.
+    mixed = source / "mixed.json"
+    mixed.write_text(json.dumps([
+        dict(directory="C:/Work Area", file="first.c",
+             command='cl first.c /link /LIBPATH:"C:\\Work Area\\lib"'),
+        dict(directory="C:/build", file="second.c",
+             arguments=["cl", "second.c", "/CUSTOM:C:/Work Area/lib"]),
+    ]), encoding="utf-8")
+    move = (mixed, "C:/Work Area", "D:/new root", "--syntax", "windows")
+    blocked = json.loads(run("plan", *move))
+    assert [row["entry"] for row in blocked["changes"]] == [1], blocked
+    assert [row["entry"] for row in blocked["review"]] == [2], blocked
+    reason = "argument 3: unrecognized embedded compiler path"
+    assert blocked["review"][0]["reason"] == reason, blocked
+    assert run("remap", *move, fail=True, stderr_contains=(
+        f"{mixed.name}: entry 2: {reason}",
+    )) == ""
+
     # Exercise quoting independently of the host OS. Never execute fixture commands.
     rng = random.Random(202612)
     vectors = []
@@ -106,5 +197,13 @@ with tempfile.TemporaryDirectory(prefix="compdb check ") as temp:
                                   "arguments": ["cc", "app.c"]}]), encoding="utf-8")
     assert run("check", wrong, "--files", fail=True) == ""
     (source / "app.c").unlink()
+    (include / "app.h").unlink()
     assert run("check", merged, "--files", fail=True) == ""
-print("PASS: CMake/Ninja Debug and Release records match, including paths with spaces.")
+    assert "OK" in run("check", relocated, "--files")
+    if options.clangd:
+        # The only remaining app.h lives in the relocated include directory.
+        # A fallback command without the database's include flag cannot find it.
+        process(options.clangd, "--enable-config=false", "--log=error",
+                f"--compile-commands-dir={destination}", f"--check={destination / 'app.c'}")
+        print("PASS: clangd parsed app.c using the relocated include directory.")
+print("PASS: CMake/Ninja Debug and Release, relocated files, atomic failure and 160 quoting cases.")

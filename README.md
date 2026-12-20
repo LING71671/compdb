@@ -4,7 +4,7 @@
 
 ## 运行示例
 
-模块 `LING71671/compdb`。已用 MoonBit 1.0.0-rc1 验证 Wasm 与 Windows 原生后端。在项目根目录运行以下命令，输出重定向请使用新路径。
+模块 `LING71671/compdb`。已用 MoonBit 1.0.0-rc1 在 Windows 和 Linux 上验证 Wasm 与原生后端。在项目根目录运行以下命令，输出重定向请使用新路径。
 
 ```sh
 moon run cmd/main -- check examples/local.json --files
@@ -18,6 +18,8 @@ moon run cmd/main -- normalize examples/cmake-windows.json --syntax windows
 ```
 
 第一条检查一个确实存在的源文件。合并命令得到两条记录，分别含 `-g` 和 `-O3`。迁移命令同步调整工作目录、输入、输出和 `-I` 包含目录。`normalize` 只将命令字符串转换为参数数组。
+
+在 MoonBit 项目里调用库时，可直接使用 `@compdb.parse`、`merge`、`plan`、`remap` 和 `encode`。[MoonBit 使用指南](guide.mbt.md) 中的两个示例会随 `moon test` 一起运行。
 
 ## 如何读迁移预检报告
 
@@ -42,6 +44,23 @@ moon run cmd/main -- normalize examples/cmake-windows.json --syntax windows
 
 `changes` 中的 `file` 是迁移前的文件名。`fields` 同时列出 `arguments` 和 `command`，表示本例会新增参数数组并移除命令字符串。按相同参数运行 `remap` 后，第 1 条记录的源文件变为 `D:/workspace/app.c`，第 2 条仍在 `C:/third-party` 下。
 
+### 哪些参数会变化
+
+下表每行都是拆分后的单个参数。假设将 `/work` 迁到 `/new`。
+
+| 输入 | 迁移结果 | 原因 |
+| --- | --- | --- |
+| `-I/work/include` | `-I/new/include` | 头文件搜索目录随工程移动 |
+| `-I../work/include` | 保持原值 | 这是相对目录 |
+| `-I/work-old/include` | 保持原值 | 未命中目录边界 |
+| `-DROOT=/work/data` | 保持原值 | 宏值是程序数据 |
+| `-fdebug-prefix-map=/work=/src` | `-fdebug-prefix-map=/new=/src` | 只迁移构建所用的源路径 |
+| `--custom=/work/src` | 列入 `review` | 工具无法确定选项的含义 |
+
+对 [GCC 前缀映射](https://gcc.gnu.org/onlinedocs/gcc/Debugging-Options.html) 和 [Clang 的同类选项](https://clang.llvm.org/docs/ClangCommandLineReference.html)，支持 `-fdebug-prefix-map`、`-ffile-prefix-map`、`-fmacro-prefix-map`。右侧写入产物的名称保持原值。涉及旧路径的映射如果有多余的 `=`，或新目录会引入额外的 `=`，工具会要求复核。
+
+Windows 下也会改写 [`/LIBPATH:` 链接器搜索目录](https://learn.microsoft.com/en-us/cpp/build/reference/libpath-additional-libpath)。例如 `/LIBPATH:C:/Work Area/lib` 迁移后为 `/LIBPATH:D:/workspace/lib`。选项名保留原有大小写，目录匹配仍区分大小写。
+
 ## 行为与边界
 
 - 按 Clang 记录结构检查字段及编译器参数。`check --files` 额外检查工作目录和普通文件，按记录内的 `directory` 解析相对文件名。示例中的相对工作目录以运行时当前目录为准。
@@ -49,7 +68,7 @@ moon run cmd/main -- normalize examples/cmake-windows.json --syntax windows
 - `plan` 会列出变更、未变记录数和需人工复核的条目，编号从 1 开始。检查 `review` 即可知道还有哪些记录需要处理。`remap` 遇到任何阻塞项时不输出数据库，成功时将 JSON 写到标准输出。两个命令都不会执行编译命令或修改输入文件。
 - `--syntax` 指的是生成数据库的机器所用的引号规则，可以选择 `windows` 或 `posix`。指定后会将 `command` 转为 `arguments`，若两者共存则先核对一致性。未指定时把命令当作不透明文本。遇到需要改写的命令请显式给出语法，复杂 shell 脚本应由构建系统直接导出参数数组。
 - 新旧前缀都应是根目录以下的绝对路径，不能包含 `.` 或 `..` 路径分量。前缀匹配区分大小写，有目录边界。支持盘符、绝对路径、`-I`、`-isystem`、`--sysroot=` 等常见选项。可改写 `@` 后的响应文件路径，但不读其内容。无法确定如何处理的内嵌绝对路径会列入复核。
-- 宏定义和相对参数按原值保留。例如从 `/work` 迁往 `/new` 时，`-D ROOT=/work/data` 和 `-DROOT=/work/data` 两种写法都会保留宏值，同一条命令里的 `-I/work/include` 则变为 `-I/new/include`。
+- 分开写的宏定义（如 `-D ROOT=/work/data`）也保留原值。复核原因中 `argument 3` 表示参数数组的第三项，编译器名称算第一项。
 
 完整命令帮助可用 `moon run cmd/main -- --help` 查看。无效参数或输入返回非零退出码，错误写入标准错误流。
 
@@ -62,14 +81,21 @@ moon build --target wasm --deny-warn
 python tests/verify_cli.py
 ```
 
-用 CMake 与 Ninja 在含空格的临时目录生成 Debug 和 Release 两份真实编译数据库，核对合并、预检、命令解析及迁移。另用 `shlex.join` 和 `subprocess.list2cmdline` 对照 160 组参数。需要 Python 3.9+、CMake、Ninja 和 C 编译器。 验证脚本仅用于测试，日常使用无需 Python。原生环境可另跑 `moon test --target native --deny-warn`。
+验证脚本需要 Python 3.9+、CMake、Ninja 和 C 编译器。它在含空格的目录中生成 Debug 和 Release 两份真实编译数据库，核对合并、预检、包含目录和前缀映射，移除原始源文件后再次检查迁移结果。日常使用无需 Python。
 
-要对照 Windows 原生可执行文件，可再运行以下两条命令。其他系统使用本机生成的可执行文件路径。
+脚本还会对照 1,452 组路径用例，检查 `plan` 报告与 `remap` 输出是否都符合预期。用例包括中文目录、盘符、相似前缀和相对路径。命令拆分另用 `shlex.join` 和 `subprocess.list2cmdline` 验证 160 组参数。
+
+如果已安装 clangd，可运行 `python tests/verify_cli.py --clangd`，也可以在 `--clangd` 后给出可执行文件路径。脚本会让 clangd 读取新目录中的数据库并解析 `app.c`。此时 `app.h` 只存在于迁移后的包含目录。
+
+要验证原生版本，可继续运行以下命令。若工具链输出路径不同，请以构建时打印的路径为准。
 
 ```powershell
+moon test --target native --deny-warn
 moon build --target native --release --deny-warn
 python tests/verify_cli.py --binary ./_build/native/release/build/cmd/main/main.exe
 ```
+
+[GitHub Actions 工作流](https://github.com/LING71671/compdb/actions/workflows/ci.yml) 在推送到 `main` 或发起拉取请求时，分别在 Ubuntu 和 Windows 上检查格式、公开接口、Wasm 测试及原生测试，并对两种构建产物运行验证脚本。
 
 ## 参考与许可
 
