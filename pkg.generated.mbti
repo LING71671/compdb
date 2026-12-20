@@ -16,7 +16,7 @@ pub fn parse(String) -> Array[Entry] raise
 
 pub fn parse_records(String) -> Array[Result[Entry, String]] raise
 
-pub fn plan(Array[Entry], String, String, quoting? : Quoting) -> Plan raise
+pub fn plan(Array[Entry], String, String, quoting? : Quoting, details? : Bool) -> Plan raise
 
 pub fn remap(Array[Entry], String, String, quoting? : Quoting) -> Array[Entry] raise
 
@@ -34,6 +34,15 @@ pub struct Change {
   entry : Int32
   file : String
   fields : Array[String]
+  edits : Array[Edit]?
+}
+
+#derive(@json.ToJson)
+pub struct Edit {
+  field : String
+  argument : Int32?
+  before : String
+  after : String
 }
 
 pub struct Entry {

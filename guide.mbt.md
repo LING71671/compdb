@@ -72,8 +72,11 @@ test "review a Windows command before moving the tree" {
   let initial = @compdb.plan(rows, old, dest)
   assert_eq(initial.review.map(issue => issue.entry), [1])
   let quoting = @compdb.Windows
-  let ready = @compdb.plan(rows, old, dest, quoting~)
+  let ready = @compdb.plan(rows, old, dest, quoting~, details=true)
   assert_true(ready.review.is_empty())
+  let edits = ready.changes[0].edits.unwrap()
+  assert_eq(edits[1].argument, Some(4))
+  assert_eq(edits[1].after, "/LIBPATH:D:/new root/lib")
   let moved = @compdb.remap(rows, old, dest, quoting~)
   assert_eq(@compdb.source_path(moved[0]), "D:/new root/app.c")
   assert_eq(

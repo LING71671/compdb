@@ -132,6 +132,11 @@ def verify_migration_matrix(path):
                    for i, (arg, expected) in enumerate(cases, 1) if arg != expected]
         assert plan == dict(records=len(rows), unchanged=len(rows) - len(changed),
                             changes=changed, review=[]), (old, plan["review"][:1])
+        detailed = json.loads(run("plan", path, old, new, "--details"))
+        for change in changed:
+            before, after = cases[change["entry"] - 1]
+            change["edits"] = [dict(field="arguments", argument=2, before=before, after=after)]
+        assert detailed["changes"] == changed
         result = json.loads(run("remap", path, old, new))
         assert len(result) == len(cases)
         for row, (arg, expected) in zip(result, cases):
@@ -310,6 +315,14 @@ with tempfile.TemporaryDirectory(prefix="compdb check ") as temp:
     assert [row["entry"] for row in blocked["review"]] == [2], blocked
     reason = "argument 3: unrecognized embedded compiler path"
     assert blocked["review"][0]["reason"] == reason, blocked
+    details = json.loads(run("plan", *move, "--details"))
+    assert details == json.loads(run("plan", *move[:3], "--details", *move[3:]))
+    assert details["review"] == blocked["review"]
+    assert details["changes"][0]["edits"][-1] == dict(
+        field="arguments", argument=4,
+        before="/LIBPATH:C:\\Work Area\\lib", after="/LIBPATH:D:/new root/lib")
+    assert run("remap", *move, "--details", fail=True) == ""
+    assert run("plan", *move, "--details", "--details", fail=True) == ""
     assert run("remap", *move, fail=True, stderr_contains=(
         f"{mixed.name}: entry 2: {reason}",
     )) == ""

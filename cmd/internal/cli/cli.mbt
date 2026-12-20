@@ -4,11 +4,12 @@ let usage =
   #|  stats FILE                   Describe records, duplicates and build variants
   #|  check FILE [--files] [--json]   Validate all records and optionally check local paths
   #|  merge FILE [FILE ...]        Write a deduplicated database to stdout
-  #|  plan  FILE OLD_DIR NEW_DIR [--syntax windows|posix]    Preview changes and blockers
+  #|  plan  FILE OLD_DIR NEW_DIR [--syntax windows|posix] [--details]   Preview changes and blockers
   #|  remap FILE OLD_DIR NEW_DIR [--syntax windows|posix]    Relocate to stdout
   #|  normalize FILE --syntax windows|posix                  Convert commands into argv
   #|Choose the source host's quoting. With no --syntax, shell strings are opaque.
   #|Inspect plan's review array before remapping. A blocked remap writes no database.
+  #|plan --details shows only changed paths and arguments, numbered from one.
   #|check --json writes a report even on failure. An invalid database exits with status 1.
   #|Compiler commands are treated as data and never executed.
 
@@ -58,14 +59,20 @@ async fn run(args : ArrayView[String]) -> Unit {
       @stdio.stdout.text.write(@compdb.encode(@compdb.merge(inputs)))
     }
     ["plan" | "remap", path, old, dest, .. rest] => {
-      let quoting = match rest {
-        [] => None
-        ["--syntax", value] => Some(parse_style(value))
-        _ => raise Failure("expected --syntax windows or --syntax posix")
+      let (quoting, details) = match rest {
+        [] => (None, false)
+        ["--syntax", value] => (Some(parse_style(value)), false)
+        ["--details"] if args[0] == "plan" => (None, true)
+        ["--syntax", value, "--details"] | ["--details", "--syntax", value] if args[0] ==
+          "plan" => (Some(parse_style(value)), true)
+        _ =>
+          raise Failure(
+            "expected --syntax windows|posix or --details (plan only)",
+          )
       }
       let rows = read_database(path)
       if args[0] == "plan" {
-        let report = @compdb.plan(rows, old, dest, quoting?) catch {
+        let report = @compdb.plan(rows, old, dest, quoting?, details~) catch {
           e => raise input_error(path, e)
         }
         println(ToJson::to_json(report).stringify(indent=2))

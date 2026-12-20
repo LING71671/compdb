@@ -12,7 +12,7 @@ mooncompdb --help
 mooncompdb check compile_commands.json --files --json
 ```
 
-要在自己的 MoonBit 模块中调用库，请运行 `moon add LING71671/compdb`。下面的[使用指南](https://github.com/LING71671/compdb/blob/main/guide.mbt.md)展示了如何解析记录、合并配置和预检迁移。
+要在自己的 MoonBit 模块中调用库，请运行 `moon add LING71671/compdb`。[使用指南](https://github.com/LING71671/compdb/blob/main/guide.mbt.md)展示了如何解析记录、合并配置和预检迁移。
 
 ## 从源码运行示例
 
@@ -82,6 +82,27 @@ moon run cmd/main -- check examples/missing.json --files --json
 ```
 
 `changes` 中的 `file` 是迁移前的文件名。`fields` 同时列出 `arguments` 和 `command`，表示本例会新增参数数组并移除命令字符串。按相同参数运行 `remap` 后，第 1 条记录的源文件变为 `D:/workspace/app.c`，第 2 条仍在 `C:/third-party` 下。
+
+### 核对每处路径改动
+
+在 `plan` 后加上 `--details`，可以检查实际会写出的路径。
+
+```sh
+moon run cmd/main -- plan examples/cmake-windows.json 'C:/Work Area' 'D:/workspace' --syntax windows --details
+```
+
+每条变更会多出一个 `edits` 数组。例如，下面这项给出了头文件搜索目录的变化。
+
+```json
+{
+  "field": "arguments",
+  "argument": 2,
+  "before": "-IC:/Work Area/include",
+  "after": "-ID:/workspace/include"
+}
+```
+
+参数编号从 1 开始，编译器算第 1 项。只转换命令格式且路径均未改变时，`edits` 为空。需要复核的记录只列在 `review` 中，避免展示未完成的改动。
 
 ### 哪些参数会变化
 

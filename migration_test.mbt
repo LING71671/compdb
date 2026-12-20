@@ -1,4 +1,35 @@
 ///|
+test "detailed plans show only rewritten values from complete records" {
+  let rows = @compdb.parse(
+    (
+      #|[{"directory":"/old/build","file":"/old/a.c","output":"/old/a.o","command":"cc -DVALUE=/old/private -I/old/inc -c /old/a.c"},
+      #| {"directory":"/old","file":"bad.c","arguments":["cc","-I/old/partial","--custom=/old/flag"]},
+      #| {"directory":"/third","file":"other.c","command":"cc other.c"}]
+    ),
+  )
+  let quoting = @compdb.Posix
+  let simple = @compdb.plan(rows, "/old", "/new", quoting~)
+  assert_true(simple.changes[0].edits is None)
+  let report = @compdb.plan(rows, "/old", "/new", quoting~, details=true)
+  assert_eq(report.review.map(r => r.entry), [2])
+  assert_eq(report.changes.map(c => c.entry), [1, 3])
+  let edits = report.changes[0].edits.unwrap()
+  assert_eq(edits.map(e => e.field), [
+    "directory", "file", "output", "arguments", "arguments",
+  ])
+  assert_eq(edits.map(e => e.argument), [None, None, None, Some(3), Some(5)])
+  assert_eq(edits.map(e => e.before), [
+    "/old/build", "/old/a.c", "/old/a.o", "-I/old/inc", "/old/a.c",
+  ])
+  assert_eq(edits.map(e => e.after), [
+    "/new/build", "/new/a.c", "/new/a.o", "-I/new/inc", "/new/a.c",
+  ])
+  assert_true(report.changes[1].edits.unwrap().is_empty())
+  let json = ToJson::to_json(report).stringify()
+  assert_true(!json.contains("private") && !json.contains("partial"))
+}
+
+///|
 test "preflight returns every blocker and keeps unmodified rows distinct" {
   let rows = @compdb.parse(
     (

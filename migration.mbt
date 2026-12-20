@@ -1,9 +1,21 @@
 ///|
+/// A changed path or compiler argument. Argument positions start at one,
+/// including the compiler. Command strings are split before comparison.
+#derive(ToJson)
+pub struct Edit {
+  field : String
+  argument : Int32?
+  before : String
+  after : String
+}
+
+///|
 #derive(ToJson)
 pub struct Change {
   entry : Int32
   file : String
   fields : Array[String]
+  edits : Array[Edit]?
 }
 
 ///|
@@ -40,6 +52,7 @@ fn relocate(
   old : String,
   target : String,
   quoting : Quoting?,
+  edits? : Array[Edit],
 ) -> Entry raise {
   let current = match quoting {
     Some(style) => normalize_entry(entry, style)
@@ -50,11 +63,23 @@ fn relocate(
       "opaque command mentions the old path. Choose --syntax windows or --syntax posix, or supply arguments",
     )
   }
+  fn note(field : String, before : String, after : String, argument : Int32?) {
+    if edits is Some(items) && before != after {
+      items.push({ field, argument, before, after, })
+    }
+  }
+
+  fn map_path(field : String, path : String) -> Json raise {
+    let mapped = replace_path(path, old, target)
+    note(field, path, mapped, None)
+    Json::string(mapped)
+  }
+
   let obj = current.raw.copy()
-  obj["directory"] = Json::string(replace_path(current.directory, old, target))
-  obj["file"] = Json::string(replace_path(current.file, old, target))
+  obj["directory"] = map_path("directory", current.directory)
+  obj["file"] = map_path("file", current.file)
   if current.output is Some(output) {
-    obj["output"] = Json::string(replace_path(output, old, target))
+    obj["output"] = map_path("output", output)
   }
   if current.arguments is Some(args) {
     let rewritten = []
@@ -74,6 +99,7 @@ fn relocate(
       let value = remap_arg(arg, old, target) catch {
         e => raise Failure("argument \{i+1}: \{error_message(e)}")
       }
+      note("arguments", arg, value, Some(i + 1))
       rewritten.push(value)
     }
     if current.command is Some(_) && args != rewritten {
@@ -89,11 +115,13 @@ fn relocate(
 ///|
 /// Visit every record without executing any command or opening response files.
 /// Failed records are counted separately and never included in the change list.
+/// Set `details=true` to include only the path values that actually change.
 pub fn plan(
   entries : Array[Entry],
   from : String,
   dest : String,
   quoting? : Quoting,
+  details~ : Bool = false,
 ) -> Plan raise {
   let old = root_path(from)
   let target = root_path(dest)
@@ -101,7 +129,8 @@ pub fn plan(
   let review = []
   let mut unchanged = 0
   for i, entry in entries {
-    let mapped = relocate(entry, old, target, quoting) catch {
+    let edits = if details { Some([]) } else { None }
+    let mapped = relocate(entry, old, target, quoting, edits?) catch {
       e => {
         review.push(Review::{
           entry: i + 1,
@@ -115,7 +144,7 @@ pub fn plan(
     if fields.is_empty() {
       unchanged += 1
     } else {
-      changes.push(Change::{ entry: i + 1, file: entry.file, fields, })
+      changes.push(Change::{ entry: i + 1, file: entry.file, fields, edits, })
     }
   }
   { records: entries.length(), unchanged, changes, review, }
