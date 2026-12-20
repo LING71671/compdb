@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import random
@@ -9,6 +10,7 @@ import shlex
 import shutil
 from pathlib import Path
 import subprocess
+import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,6 +18,8 @@ arguments = argparse.ArgumentParser(description=__doc__)
 arguments.add_argument("--binary", type=Path, help="test this native executable instead of the Wasm build")
 arguments.add_argument("--clangd", nargs="?", const="clangd", metavar="PATH",
                        help="also parse the relocated C source with clangd --check")
+arguments.add_argument("--zlib-archive", type=Path, metavar="FILE",
+                       help="also verify the official zlib-1.3.1.tar.xz archive (Python 3.12+)")
 options = arguments.parse_args()
 if options.binary:
     BINARY = options.binary.resolve()
@@ -137,6 +141,78 @@ def verify_migration_matrix(path):
     print(f"PASS: preflight and output agree on {count} migration cases.")
 
 
+def verify_zlib(archive, root):
+    """Check a real multi-target project without downloading or shipping its source."""
+    expected = "38ef96b8dfe510d42707d9c781877914792541133e1870841463bfa73f883e32"
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != expected:
+        raise ValueError("Expected the official zlib-1.3.1.tar.xz release archive")
+    if not hasattr(tarfile, "data_filter"):
+        raise RuntimeError("Use Python 3.12 or later for filtered archive extraction")
+    original = root / "Work Area"
+    moved = root / "new workspace"
+    original.mkdir(parents=True)
+    with tarfile.open(archive, "r:xz") as tar:
+        tar.extractall(original, filter="data")
+    inputs, selected = [], []
+    for config in ("Debug", "Release"):
+        build = original / config
+        process("cmake", "-S", original / "zlib-1.3.1", "-B", build, "-G", "Ninja",
+                "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+                f"-DCMAKE_BUILD_TYPE={config}")
+        db = build / "compile_commands.json"
+        inputs.append(db)
+        entries = json.loads(db.read_bytes())
+        assert "OK" in run("check", db, "--files")
+        # One library and two examples give exactly one command per C source.
+        # Keep the other targets in the full integration test below.
+        targets = {"zlibstatic.dir", "example.dir", "minigzip.dir"}
+        subset = [row for row in entries if targets.intersection(Path(row["output"]).parts)]
+        assert len(subset) == len({row["file"] for row in subset}) == 17, subset[:1]
+        sample = root / f"{config}.json"
+        sample.write_text(json.dumps(subset), encoding="utf-8")
+        selected.append(sample)
+
+    syntax = "windows" if os.name == "nt" else "posix"
+    def verify_targets(paths, name):
+        combined = root / f"{name}.json"
+        combined.write_text(run("merge", *paths, paths[0]), encoding="utf-8")
+        records = json.loads(combined.read_bytes())
+        stats = json.loads(run("stats", combined))
+        assert records == [row for db in paths for row in json.loads(db.read_bytes())], stats
+        assert stats["exact_repeats"] == 0
+        move = (combined, original, moved)
+        assert len(json.loads(run("plan", *move))["review"]) == len(records)
+        ready = json.loads(run("plan", *move, "--syntax", syntax))
+        assert not ready["review"] and len(ready["changes"]) == len(records), ready["review"][:1]
+        relocated = run("remap", *move, "--syntax", syntax)
+        result = json.loads(relocated)
+        assert len(result) == len(records)
+        for before, after in zip(records, result):
+            assert Path(after["file"]) == moved / Path(before["file"]).relative_to(original)
+            assert all(original.as_posix() not in arg.replace("\\", "/") for arg in after["arguments"])
+            assert "command" not in after
+        print(f"PASS: zlib 1.3.1 ({name}), {stats['source_files']} files, {len(records)} commands.")
+        return relocated, stats
+
+    _, subset_stats = verify_targets(selected, "three targets")
+    assert subset_stats["source_files"] == 17 and subset_stats["records"] == 34, subset_stats
+    relocated, _ = verify_targets(inputs, "all targets")
+
+    def parse_adler32(tree, database):
+        process(options.clangd, "--enable-config=false", "--log=error",
+                f"--compile-commands-dir={database}", f"--check={tree / 'zlib-1.3.1' / 'adler32.c'}")
+
+    if options.clangd:
+        parse_adler32(original, original / "Debug")
+    original.rename(moved)
+    database = moved / "compile_commands.json"
+    database.write_text(relocated, encoding="utf-8")
+    assert "OK" in run("check", database, "--files")
+    if options.clangd:
+        parse_adler32(moved, moved)
+        print("PASS: clangd parsed zlib adler32.c before and after moving the tree.")
+
+
 if not BINARY.is_file():
     raise SystemExit(f"Build the selected CLI first. Missing file {BINARY}")
 
@@ -144,6 +220,8 @@ if not BINARY.is_file():
 with tempfile.TemporaryDirectory(prefix="compdb check ") as temp:
     verify_check_reports(Path(temp) / "check reports")
     verify_migration_matrix(Path(temp) / "path cases.json")
+    if options.zlib_archive:
+        verify_zlib(options.zlib_archive, Path(temp) / "zlib")
     source = Path(temp) / "original tree"
     include = source / "include dir"
     include.mkdir(parents=True)

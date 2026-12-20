@@ -136,6 +136,18 @@ python tests/verify_cli.py --binary ./_build/native/release/build/cmd/mooncompdb
 
 [GitHub Actions 工作流](https://github.com/LING71671/compdb/actions/workflows/ci.yml) 在推送到 `main` 或发起拉取请求时，分别在 Ubuntu 和 Windows 上检查格式、公开接口、Wasm 测试及原生测试，并对两种构建产物运行验证脚本。
 
+### 用 zlib 复现双配置迁移
+
+准备 Python 3.12+ 和 [zlib 1.3.1 发布页](https://github.com/madler/zlib/releases/tag/v1.3.1)中的 `zlib-1.3.1.tar.xz`。完成上面的 Wasm 构建后运行以下命令。脚本先核对压缩包的 SHA-256，再在临时目录中用 CMake 和 Ninja 生成两份数据库。
+
+```sh
+python tests/verify_cli.py --zlib-archive /path/to/zlib-1.3.1.tar.xz --clangd
+```
+
+脚本先取 `zlibstatic`、`example` 和 `minigzip` 三个目标，每种配置各有 17 个源文件。合并 Debug、Release 和重复的 Debug 后得到 34 条记录。然后再用全部目标逐条核对，确保静态库、共享库和不同示例的编译选项均保留。在 Linux GCC 和 Windows MinGW 的实测中，全量合并得到 68 条记录。具体数量取决于构建目标。
+
+加上 `--clangd` 时，脚本还会在移动工作区前后分别解析 `adler32.c`。在 Windows 上使用 MinGW 时，可先在 PowerShell 中设置 `$env:CC = (Get-Command x86_64-w64-mingw32-gcc).Source`，方便 clangd 识别编译器的目标平台。未安装 clangd 时可省略该选项。
+
 ## 参考与许可
 
 格式依据 [Clang JSON Compilation Database](https://clang.llvm.org/docs/JSONCompilationDatabase.html)。使用场景参考 [clangd 编译命令说明](https://clangd.llvm.org/design/compile-commands) 和 [CMake 导出选项](https://cmake.org/cmake/help/latest/variable/CMAKE_EXPORT_COMPILE_COMMANDS.html)。
