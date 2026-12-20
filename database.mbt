@@ -84,24 +84,33 @@ pub fn parse(source : String) -> Array[Entry] raise {
 }
 
 ///|
-/// Compare key-sorted objects for stable deduplication independent of member order.
-fn fingerprint(entry : Entry) -> String {
-  let keys = entry.raw.keys().to_array()
-  keys.sort()
-  let sorted = Map([])
-  for k in keys {
-    sorted[k] = entry.raw[k]
+/// Sort object members for comparisons only. Arrays, including argument
+/// lists, are ordered. Leave numeric representations and original rows intact.
+fn comparison_value(value : Json) -> Json {
+  match value {
+    Object(fields) => {
+      let keys = fields.keys().to_array()
+      keys.sort()
+      let sorted = Map([])
+      for key in keys {
+        sorted[key] = comparison_value(fields[key])
+      }
+      Json::object(sorted)
+    }
+    Array(items) => Json::array(items.map(comparison_value))
+    _ => value
   }
-  Json::object(sorted).stringify()
 }
 
 ///|
+/// Keep the first occurrence of each complete record, including extension
+/// fields. Different arguments or outputs remain distinct for the same file.
 pub fn merge(databases : Array[Array[Entry]]) -> Array[Entry] {
   let seen = Map([])
   let entries = []
   for db in databases {
     for entry in db {
-      let key = fingerprint(entry)
+      let key = comparison_value(Json::object(entry.raw)).stringify()
       if !seen.contains(key) {
         seen[key] = true
         entries.push(entry)

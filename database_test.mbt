@@ -71,3 +71,22 @@ test "merge retains distinct integer IDs beyond double precision" {
   assert_true(@compdb.encode([merged[1]]).contains("9007199254740993"))
   assert_eq(merged[1].arguments, Some(["cc", "", "a.c"]))
 }
+
+///|
+test "merge ignores nested object order but preserves arrays and the first representation" {
+  let rows = @compdb.parse(
+    (
+      #|[{"directory":"/work","file":"a.c","arguments":["cc","-g"],"tool":{"mode":"dev","steps":[{"z":1,"a":2},3]}},
+      #| {"directory":"/work","file":"a.c","arguments":["cc","-g"],"tool":{"steps":[{"a":2,"z":1},3],"mode":"dev"}},
+      #| {"directory":"/work","file":"a.c","arguments":["cc","-g"],"tool":{"steps":[3,{"a":2,"z":1}],"mode":"dev"}},
+      #| {"directory":"/work","file":"a.c","arguments":["cc","-O3"],"tool":{"mode":"dev","steps":[{"z":1,"a":2},3]}}]
+    ),
+  )
+  let merged = @compdb.merge([rows, rows])
+  assert_eq(merged.length(), 3)
+  assert_eq(@compdb.encode(merged), @compdb.encode([rows[0], rows[2], rows[3]]))
+  let report = @compdb.stats(rows)
+  assert_eq(report.unique_commands, 3)
+  assert_eq(report.exact_repeats, 1)
+  assert_eq(report.files_with_variants, ["/work/a.c"])
+}
