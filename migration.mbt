@@ -46,7 +46,7 @@ fn relocate(
     None => entry
   }
   if current.command is Some(command) && unix(command).contains(old) {
-    fail(
+    raise Failure(
       "opaque command mentions the old path. Choose --syntax windows or --syntax posix, or supply arguments",
     )
   }
@@ -72,12 +72,12 @@ fn relocate(
         continue
       }
       let value = remap_arg(arg, old, target) catch {
-        e => fail("argument \{i+1}: \{e}")
+        e => raise Failure("argument \{i+1}: \{error_message(e)}")
       }
       rewritten.push(value)
     }
     if current.command is Some(_) && args != rewritten {
-      fail(
+      raise Failure(
         "entry also has an opaque command. Supply --syntax to verify it first",
       )
     }
@@ -103,7 +103,11 @@ pub fn plan(
   for i, entry in entries {
     let mapped = relocate(entry, old, target, quoting) catch {
       e => {
-        review.push(Review::{ entry: i + 1, file: entry.file, reason: "\{e}", })
+        review.push(Review::{
+          entry: i + 1,
+          file: entry.file,
+          reason: error_message(e),
+        })
         continue
       }
     }
@@ -131,7 +135,7 @@ pub fn remap(
   let result = []
   for i, entry in entries {
     let moved = relocate(entry, old, target, quoting) catch {
-      e => fail("entry \{i+1}: \{e}")
+      e => raise Failure("entry \{i+1}: \{error_message(e)}")
     }
     result.push(moved)
   }

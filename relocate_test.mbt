@@ -64,3 +64,133 @@ test "plan and remap validate both prefixes even with no records" {
   assert_eq(@compdb.plan([], "/old", "D:\\new\\").records, 0)
   assert_eq(@compdb.remap([], "/old", "D:\\new\\").length(), 0)
 }
+
+///|
+test "linker search directories move without changing flag spelling or similar prefixes" {
+  let rows = @compdb.parse(
+    (
+      #|[{"directory":"C:/build","file":"a.c","command":"cl a.c /link /LIBPATH:\"C:\\Work Area\\lib\" /libpath:\"C:/Work Area\" /LibPath:\"C:/Work Area-old/lib\""}]
+    ),
+  )
+  let moved = @compdb.remap(
+    rows,
+    "C:/Work Area",
+    "D:/new root",
+    quoting=@compdb.Windows,
+  )
+  assert_eq(
+    moved[0].arguments,
+    Some([
+      "cl", "a.c", "/link", "/LIBPATH:D:/new root/lib", "/libpath:D:/new root", "/LibPath:C:/Work Area-old/lib",
+    ]),
+  )
+}
+
+///|
+test "prefix maps relocate the source and preserve the recorded replacement" {
+  let rows = @compdb.parse(
+    (
+      #|[{"directory":"/build","file":"a.c","arguments":["cc","-fdebug-prefix-map=/work=/src","-ffile-prefix-map=/work/src=/work/reported","-fmacro-prefix-map=/work/include=","-fdebug-prefix-map=/work-old=/work","-ffile-prefix-map=../work=/work/display","a.c"]}]
+    ),
+  )
+  let report = @compdb.plan(rows, "/work", "/new root")
+  assert_eq(report.review.length(), 0)
+  assert_eq(report.changes.length(), 1)
+  assert_eq(report.changes[0].fields, ["arguments"])
+  let moved = @compdb.remap(rows, "/work", "/new root")
+  assert_eq(
+    moved[0].arguments,
+    Some([
+      "cc", "-fdebug-prefix-map=/new root=/src", "-ffile-prefix-map=/new root/src=/work/reported",
+      "-fmacro-prefix-map=/new root/include=", "-fdebug-prefix-map=/work-old=/work",
+      "-ffile-prefix-map=../work=/work/display", "a.c",
+    ]),
+  )
+}
+
+///|
+test "a repeated directory name in relative operands does not imply an absolute path" {
+  let rows = @compdb.parse(
+    (
+      #|[{"directory":"/build","file":"../work/a.c","arguments":["../work/bin/cc","-I../work/inc","-isystem","vendor/work/headers","-L./work","@../work/args","../work/a.c","-o","obj/work/a.o"]}]
+    ),
+  )
+  let report = @compdb.plan(rows, "/work", "/new")
+  assert_eq(report.unchanged, 1)
+  assert_eq(report.review.length(), 0)
+  assert_eq(
+    @compdb.encode(@compdb.remap(rows, "/work", "/new")),
+    @compdb.encode(rows),
+  )
+}
+
+///|
+test "unknown embedded options and paths escaping the prefix still block the entire remap" {
+  let rows = @compdb.parse(
+    (
+      #|[{"directory":"/work","file":"ok.c","arguments":["cc","-I/work/inc"]},
+      #| {"directory":"/work","file":"a.c","arguments":["cc","--custom=/work/src"]},
+      #| {"directory":"/work","file":"b.c","arguments":["cc","/CUSTOM:/work/src"]},
+      #| {"directory":"/work","file":"c.c","arguments":["cc","-fdebug-prefix-map=/work/../out=/src"]},
+      #| {"directory":"/work","file":"d.c","arguments":["cc","/LIBPATH:/work/../lib"]},
+      #| {"directory":"/work","file":"e.c","arguments":["cc","-fdebug-prefix-map=/work=x=/src"]},
+      #| {"directory":"/work","file":"f.c","arguments":["cc","-Wl,-rpath,/work,-s"]},
+      #| {"directory":"/work","file":"g.c","arguments":["cc","-option=/work/extra"]},
+      #| {"directory":"/work","file":"h.c","arguments":["cc","/UNKNOWN:/work/extra"]}]
+    ),
+  )
+  let report = @compdb.plan(rows, "/work", "/new")
+  assert_eq(report.changes.length(), 1)
+  assert_eq(report.review.map(issue => issue.entry), [2, 3, 4, 5, 6, 7, 8, 9])
+  for issue in report.review {
+    assert_true(issue.reason.contains("argument 2"))
+  }
+  assert_true(
+    (Some(@compdb.remap(rows, "/work", "/new")) catch { _ => None }) is None,
+  )
+}
+
+///|
+test "a POSIX prefix does not match an unrelated drive, absolute path or macro" {
+  let rows = @compdb.parse(
+    (
+      #|[{"directory":"/build","file":"a.c","arguments":["cc","C:/work/src/a.c","D:\\dir\\work\\a.obj","/opt/work/include","/DROOT=C:/work/raw","/DVALUE=/work/name","/I../work/headers","/LIBPATH:../work/lib"]}]
+    ),
+  )
+  let report = @compdb.plan(rows, "/work", "/new")
+  assert_eq(report.unchanged, 1)
+  assert_eq(report.review.length(), 0)
+}
+
+///|
+test "a Windows prefix map preserves separators and case on the recorded side" {
+  let rows = @compdb.parse(
+    (
+      #|[{"directory":"C:/build","file":"a.c","arguments":["cc","-ffile-prefix-map=C:\\Work Area\\src=C:\\Work Area\\shown","-fdebug-prefix-map=C:/work area=/other"]}]
+    ),
+  )
+  let moved = @compdb.remap(rows, "C:/Work Area", "D:/new")
+  assert_eq(
+    moved[0].arguments,
+    Some([
+      "cc", "-ffile-prefix-map=D:/new/src=C:\\Work Area\\shown", "-fdebug-prefix-map=C:/work area=/other",
+    ]),
+  )
+  let blocked = @compdb.plan(rows, "C:/Work Area", "D:/a=b")
+  assert_eq(blocked.review.length(), 1)
+  assert_true(blocked.review[0].reason.contains("argument 2"))
+}
+
+///|
+test "path list separators matter only at the selected directory boundary" {
+  let rows = @compdb.parse(
+    (
+      #|[{"directory":"/build","file":"a.c","arguments":["cc","../work/a,b.c","-I../work/v=2","-Ivendor/work/a,b","@../work/other,args","/opt/work/a,b.c","-fdebug-prefix-map=/work-old=a=b"]},
+      #| {"directory":"/build","file":"b.c","arguments":["cc","-Wl,-rpath,/work:/vendor"]},
+      #| {"directory":"/build","file":"c.c","arguments":["cc","--paths=/vendor;/work;/third"]}]
+    ),
+  )
+  let report = @compdb.plan(rows, "/work", "/new")
+  assert_eq(report.unchanged, 1)
+  assert_eq(report.review.map(issue => issue.entry), [2, 3])
+}

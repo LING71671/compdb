@@ -10,18 +10,27 @@ pub struct Entry {
 }
 
 ///|
+/// Add the database location to input errors without nesting "Failure:" labels.
+fn error_message(err : Error) -> String {
+  match err {
+    Failure(message) => message
+    _ => err.to_string()
+  }
+}
+
+///|
 fn field(obj : Map[String, Json], key : String) -> String raise {
   guard obj.get(key) is Some(String(value)) &&
     !value.trim().is_empty() &&
     !value.contains_char('\u0000') else {
-    fail("expected a non-empty string in \{key}")
+    raise Failure("expected a non-empty string in \{key}")
   }
   value
 }
 
 ///|
 fn record(item : Json) -> Entry raise {
-  guard item is Object(raw) else { fail("expected a command object") }
+  guard item is Object(raw) else { raise Failure("expected a command object") }
   let directory = field(raw, "directory")
   let file = field(raw, "file")
   let output = if raw.contains("output") {
@@ -39,19 +48,19 @@ fn record(item : Json) -> Entry raise {
     Some(Array(values)) => {
       let args = values.map(arg => {
         guard arg is String(s) && !s.contains_char('\u0000') else {
-          fail("invalid compiler argument")
+          raise Failure("invalid compiler argument")
         }
         s
       })
       guard !args.is_empty() && !args[0].trim().is_empty() else {
-        fail("missing compiler name")
+        raise Failure("missing compiler name")
       }
       Some(args)
     }
-    _ => fail("arguments must be a JSON array")
+    _ => raise Failure("arguments must be a JSON array")
   }
   guard arguments is Some(_) || command is Some(_) else {
-    fail("missing command or arguments")
+    raise Failure("missing command or arguments")
   }
   { directory, file, output, arguments, command, raw, }
 }
@@ -63,10 +72,12 @@ pub fn parse(source : String) -> Array[Entry] raise {
     reject_duplicate_keys=true,
     preserve_number_repr=true,
   )
-  guard value is Array(items) else { fail("expected a JSON array") }
+  guard value is Array(items) else { raise Failure("expected a JSON array") }
   let entries = []
   for i, item in items {
-    let row = record(item) catch { e => fail("entry \{i+1}: \{e}") }
+    let row = record(item) catch {
+      e => raise Failure("entry \{i+1}: \{error_message(e)}")
+    }
     entries.push(row)
   }
   entries

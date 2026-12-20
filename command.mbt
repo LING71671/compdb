@@ -14,7 +14,7 @@ pub fn split_command(
   quoting : Quoting,
 ) -> Array[String] raise {
   guard !command.contains_any(chars="\u0000\r\n") else {
-    fail("expected a single command without NUL")
+    raise Failure("expected a single command without NUL")
   }
   let args = match quoting {
     Windows => windows_args(command.to_array())
@@ -23,7 +23,7 @@ pub fn split_command(
   guard !args.is_empty() &&
     !args[0].trim().is_empty() &&
     !args[0].contains_char('=') else {
-    fail("expected a compiler executable as the first argument")
+    raise Failure("expected a compiler executable as the first argument")
   }
   args
 }
@@ -45,7 +45,7 @@ fn windows_args(s : Array[Char]) -> Array[String] raise {
         break
       }
       if !quoted && "|&<>^".contains_char(ch) {
-        fail("unsupported command operator")
+        raise Failure("unsupported command operator")
       }
       if ch == '\\' && !result.is_empty() {
         let start = i
@@ -77,7 +77,9 @@ fn windows_args(s : Array[Char]) -> Array[String] raise {
       }
       i += 1
     }
-    guard !quoted else { fail("unclosed double quote in Windows command") }
+    guard !quoted else {
+      raise Failure("unclosed double quote in Windows command")
+    }
     result.push(word.to_string())
   }
   result
@@ -108,7 +110,7 @@ fn posix_args(s : Array[Char]) -> Array[String] raise {
         quote = Some(ch)
       } else if ch == '\\' {
         i += 1
-        guard i < s.length() else { fail("dangling command escape") }
+        guard i < s.length() else { raise Failure("dangling command escape") }
         if quote == Some('"') &&
           !"\\\"$".contains_char(s[i]) &&
           s[i].to_int() != 96 {
@@ -124,13 +126,15 @@ fn posix_args(s : Array[Char]) -> Array[String] raise {
             (i == start && (ch == '#' || ch == '~'))
           )
         ) {
-        fail("unsupported shell expansion or operator")
+        raise Failure("unsupported shell expansion or operator")
       } else {
         word.write_char(ch)
       }
       i += 1
     }
-    guard quote is None else { fail("unclosed quote in POSIX command") }
+    guard quote is None else {
+      raise Failure("unclosed quote in POSIX command")
+    }
     result.push(word.to_string())
   }
   result
@@ -142,7 +146,7 @@ pub fn normalize_entry(entry : Entry, quoting : Quoting) -> Entry raise {
   guard entry.command is Some(command) else { return entry }
   let args = split_command(command, quoting)
   if entry.arguments is Some(existing) && existing != args {
-    fail("command and arguments disagree")
+    raise Failure("command and arguments disagree")
   }
   let obj = entry.raw.copy()
   obj.remove("command")

@@ -8,13 +8,22 @@ let usage =
   #|  remap FILE OLD_DIR NEW_DIR [--syntax windows|posix]    Relocate to stdout
   #|  normalize FILE --syntax windows|posix                  Convert commands into argv
   #|Choose the source host's quoting. With no --syntax, shell strings are opaque.
+  #|Inspect plan's review array before remapping. A blocked remap writes no database.
   #|Compiler commands are treated as data and never executed.
+
+///|
+fn input_error(path : String, err : Error) -> Failure {
+  match err {
+    Failure(message) => Failure("\{path}: \{message}")
+    _ => Failure("\{path}: \{err}")
+  }
+}
 
 ///|
 async fn read_database(path : String) -> Array[@compdb.Entry] {
   let source = @fs.read_text(path)
   @compdb.parse(source) catch {
-    e => fail("\{path}: \{e}")
+    e => raise input_error(path, e)
   }
 }
 
@@ -38,18 +47,18 @@ async fn run(args : ArrayView[String]) -> Unit {
         if !@fs.exists(row.directory) ||
           @fs.kind(row.directory, follow_symlink=true) != Directory {
           @stdio.stderr.text.write(
-            "entry \{i+1}: not a directory or missing \{row.directory}\n",
+            "\{path}: entry \{i+1}: not a directory or missing \{row.directory}\n",
           )
           missing += 1
         }
         if !@fs.exists(file) || @fs.kind(file, follow_symlink=true) != Regular {
           @stdio.stderr.text.write(
-            "entry \{i+1}: not a regular file or missing \{file}\n",
+            "\{path}: entry \{i+1}: not a regular file or missing \{file}\n",
           )
           missing += 1
         }
       }
-      guard missing == 0 else { fail("\{missing} invalid paths") }
+      guard missing == 0 else { raise Failure("\{missing} invalid paths") }
       println("OK: \{records.length()} records")
     }
     ["merge", _, ..] => {
@@ -63,19 +72,19 @@ async fn run(args : ArrayView[String]) -> Unit {
       let quoting = match rest {
         [] => None
         ["--syntax", value] => Some(parse_style(value))
-        _ => fail("expected --syntax windows or --syntax posix")
+        _ => raise Failure("expected --syntax windows or --syntax posix")
       }
       let rows = read_database(path)
       if args[0] == "plan" {
-        println(
-          ToJson::to_json(@compdb.plan(rows, old, dest, quoting?)).stringify(
-            indent=2,
-          ),
-        )
+        let report = @compdb.plan(rows, old, dest, quoting?) catch {
+          e => raise input_error(path, e)
+        }
+        println(ToJson::to_json(report).stringify(indent=2))
       } else {
-        @stdio.stdout.text.write(
-          @compdb.encode(@compdb.remap(rows, old, dest, quoting?)),
-        )
+        let moved = @compdb.remap(rows, old, dest, quoting?) catch {
+          e => raise input_error(path, e)
+        }
+        @stdio.stdout.text.write(@compdb.encode(moved))
       }
     }
     ["normalize", path, "--syntax", value] => {
@@ -84,7 +93,7 @@ async fn run(args : ArrayView[String]) -> Unit {
       let output = []
       for i, row in rows {
         let normalized = @compdb.normalize_entry(row, style) catch {
-          e => fail("entry \{i+1}: \{e}")
+          e => raise input_error("\{path}: entry \{i+1}", e)
         }
         output.push(normalized)
       }
@@ -101,7 +110,11 @@ async fn run(args : ArrayView[String]) -> Unit {
 async fn main {
   run(@env.args()[1:]) catch {
     err => {
-      @stdio.stderr.text.write("\{err}\n")
+      let message = match err {
+        Failure(msg) => msg
+        _ => err.to_string()
+      }
+      @stdio.stderr.text.write(message + "\n")
       @env.exit(1)
     }
   }
@@ -112,6 +125,6 @@ fn parse_style(value : String) -> @compdb.Quoting raise {
   match value {
     "windows" => @compdb.Windows
     "posix" => @compdb.Posix
-    _ => fail("choose the source host syntax: windows or posix")
+    _ => raise Failure("choose the source host syntax: windows or posix")
   }
 }
