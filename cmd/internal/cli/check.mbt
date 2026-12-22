@@ -2,6 +2,8 @@
 #derive(ToJson)
 priv struct CheckIssue {
   entry : Int32?
+  argument : Int32?
+  flag : String?
   code : String
   path : String?
   reason : String
@@ -16,97 +18,189 @@ priv struct CheckReport {
 }
 
 ///|
-/// One filesystem lookup per path. An inaccessible entry must not prevent
-/// later entries from being checked, even if a file disappears during a run.
-async fn check_path(
-  issues : Array[CheckIssue],
+/// Share only the filesystem lookups. Keep a diagnostic for every occurrence
+/// so a repeated path does not hide a second broken build configuration.
+priv struct Inspection {
+  issues : Array[CheckIssue]
+  cache : Map[String, Result[@fs.FileKind?, String]]
+}
+
+///|
+fn Inspection::report(
+  self : Inspection,
+  index : Int32,
+  code : String,
+  reason : String,
+  path? : String,
+  search? : @compdb.IncludeDirectory,
+) -> Unit {
+  self.issues.push({
+    entry: Some(index),
+    argument: search.map(p => p.argument),
+    flag: search.map(p => p.flag),
+    code,
+    path,
+    reason,
+  })
+}
+
+///|
+async fn Inspection::kind(
+  self : Inspection,
+  path : String,
+) -> Result[@fs.FileKind?, String] {
+  if self.cache.get(path) is Some(result) {
+    return result
+  }
+  let result : Result[@fs.FileKind?, String] = try
+    @fs.kind(path, follow_symlink=true)
+  catch {
+    @os_error.OsError(NotFound, ..) | @os_error.OsError(NotDirectory, ..) =>
+      Ok(None)
+    e => Err(describe_error(e))
+  } noraise {
+    kind => Ok(Some(kind))
+  }
+  self.cache[path] = result
+  result
+}
+
+///|
+async fn Inspection::check_path(
+  self : Inspection,
   index : Int32,
   path : String,
   expected : @fs.FileKind,
+  search? : @compdb.IncludeDirectory,
 ) -> Unit {
   fn report(code, reason) {
-    issues.push({ entry: Some(index), code, path: Some(path), reason, })
+    self.report(index, code, reason, path~, search?)
   }
-  let kind = @fs.kind(path, follow_symlink=true) catch {
-    @os_error.OsError(NotFound, ..) | @os_error.OsError(NotDirectory, ..) => {
-      if expected == Directory {
+  match self.kind(path) {
+    Err(reason) => report("path_error", reason)
+    Ok(None) =>
+      if search is Some(_) {
+        report("missing_include", "include directory not found")
+      } else if expected == Directory {
         report("missing_directory", "working directory not found")
       } else {
         report("missing_file", "source file not found")
       }
-      return
-    }
-    e => {
-      report("path_error", describe_error(e))
-      return
+    Ok(Some(kind)) =>
+      if kind != expected {
+        if search is Some(_) {
+          report("include_not_directory", "expected an include directory")
+        } else if expected == Directory {
+          report("not_directory", "expected a working directory")
+        } else {
+          report("not_regular_file", "expected a regular source file")
+        }
+      }
+  }
+}
+
+///|
+async fn Inspection::check_entry(
+  self : Inspection,
+  index : Int32,
+  entry : @compdb.Entry,
+  base : String,
+  opts : Options,
+) -> Unit {
+  if opts.files {
+    let resolved = @compdb.resolve_directory(entry, base)
+    self.check_path(index, resolved.directory, Directory)
+    self.check_path(index, @compdb.source_path(resolved), Regular)
+  }
+  if opts.clangd {
+    let keys = @compdb.extension_keys(entry)
+    if !keys.is_empty() {
+      self.report(
+        index,
+        "extra_fields",
+        "non-standard fields: " + keys.join(", "),
+      )
     }
   }
-  if kind != expected {
-    if expected == Directory {
-      report("not_directory", "expected a working directory")
-    } else {
-      report("not_regular_file", "expected a regular source file")
+  let row = match opts.quoting {
+    Some(style) =>
+      @compdb.normalize_entry(entry, style) catch {
+        e => return self.report(index, "invalid_command", describe_error(e))
+      }
+    None => entry
+  }
+  if opts.clangd {
+    ignore(@compdb.clangd_entry(row)) catch {
+      e => self.report(index, "clangd_incompatible", describe_error(e))
+    }
+  }
+  if opts.includes {
+    if row.command is Some(_) {
+      return self.report(
+        index, "syntax_required", "choose --syntax windows or --syntax posix to check includes",
+      )
+    }
+    let paths = @compdb.include_directories(
+      @compdb.resolve_directory(row, base),
+    ) catch {
+      e => return self.report(index, "invalid_include", describe_error(e))
+    }
+    for search in paths {
+      self.check_path(index, search.path, Directory, search~)
     }
   }
 }
 
 ///|
-async fn inspect_database(database : String, files : Bool) -> CheckReport {
+async fn inspect_database(database : String, opts : Options) -> CheckReport {
   fn failed(code, err) -> CheckReport {
     let issue = CheckIssue::{
       entry: None,
+      argument: None,
+      flag: None,
       code,
       path: None,
       reason: describe_error(err),
     }
     { database, records: None, issues: [issue], }
   }
-  let source = @fs.read_text(database) catch {
+  let source = read_source(database) catch {
     e => return failed("read_error", e)
   }
   let rows = @compdb.parse_records(source) catch {
     e => return failed("invalid_database", e)
   }
-  let issues : Array[CheckIssue] = []
+  let state = Inspection::{ issues: [], cache: Map([]), }
   let base = @path.Path(database).dirname().to_string()
   for i, row in rows {
     match row {
-      Err(reason) =>
-        issues.push({
-          entry: Some(i + 1),
-          code: "invalid_entry",
-          path: None,
-          reason,
-        })
-      Ok(entry) =>
-        if files {
-          let resolved = @compdb.resolve_directory(entry, base)
-          check_path(issues, i + 1, resolved.directory, Directory)
-          check_path(issues, i + 1, @compdb.source_path(resolved), Regular)
-        }
+      Err(reason) => state.report(i + 1, "invalid_entry", reason)
+      Ok(entry) => state.check_entry(i + 1, entry, base, opts)
     }
   }
-  { database, records: Some(rows.length()), issues, }
+  { database, records: Some(rows.length()), issues: state.issues, }
 }
 
 ///|
-async fn check_database(path : String, files : Bool, json : Bool) -> Unit {
-  let report = inspect_database(path, files)
-  if json {
-    println(ToJson::to_json(report).stringify(indent=2))
+async fn check_database(path : String, opts : Options) -> Unit {
+  let report = inspect_database(path, opts)
+  if opts.json {
+    @stdio.stdout.text.write(ToJson::to_json(report).stringify(indent=2) + "\n")
   } else if report.issues.is_empty() && report.records is Some(count) {
     println("OK: \{count} records")
   } else {
     for issue in report.issues {
-      let location = match issue.entry {
-        Some(n) => "\{path}: entry \{n}"
-        None => path
+      let location = match (issue.entry, issue.argument, issue.flag) {
+        (Some(n), Some(i), Some(flag)) =>
+          "\{path}: entry \{n}: argument \{i} (\{flag})"
+        (Some(n), _, _) => "\{path}: entry \{n}"
+        _ => path
       }
       let detail = match issue.path {
         Some(file) => "\{issue.reason}: \{file}"
         None => issue.reason
       }
-      @stdio.stderr.text.write("\{location}: \{detail}\n")
+      @stdio.stderr.text.write(location + ": " + detail + "\n")
     }
   }
   if !report.issues.is_empty() {

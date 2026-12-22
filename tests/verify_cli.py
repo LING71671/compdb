@@ -13,6 +13,8 @@ import subprocess
 import tarfile
 import tempfile
 
+from verify_workflows import verify_workflows
+
 ROOT = Path(__file__).resolve().parents[1]
 arguments = argparse.ArgumentParser(description=__doc__)
 arguments.add_argument("--binary", type=Path, help="test this native executable instead of the Wasm build")
@@ -238,6 +240,7 @@ if not BINARY.is_file():
 
 
 with tempfile.TemporaryDirectory(prefix="compdb check ") as temp:
+    verify_workflows(run, CLI, ROOT, Path(temp) / "workflow", options.clangd)
     verify_check_reports(Path(temp) / "check reports")
     verify_migration_matrix(Path(temp) / "path cases.json")
     if options.zlib_archive:
@@ -298,7 +301,7 @@ with tempfile.TemporaryDirectory(prefix="compdb check ") as temp:
         assert "-fdebug-prefix-map=/new=/recorded root" in row["arguments"], row
         assert all(str(source).replace("\\", "/") not in a.replace("\\", "/") for a in row["arguments"])
         assert "command" not in row
-    assert run("remap", merged, str(source), "/new", "--syntax", "auto", fail=True) == ""
+    assert run("remap", merged, str(source), "/new", "--syntax", "auto", status=2) == ""
 
     # Check the relocated database against a second tree, without executing its commands.
     destination = Path(temp) / "relocated tree"
@@ -336,8 +339,8 @@ with tempfile.TemporaryDirectory(prefix="compdb check ") as temp:
     assert details["changes"][0]["edits"][-1] == dict(
         field="arguments", argument=4,
         before="/LIBPATH:C:\\Work Area\\lib", after="/LIBPATH:D:/new root/lib")
-    assert run("remap", *move, "--details", fail=True) == ""
-    assert run("plan", *move, "--details", "--details", fail=True) == ""
+    assert run("remap", *move, "--details", status=2) == ""
+    assert run("plan", *move, "--details", "--details", status=2) == ""
     assert run("remap", *move, fail=True, stderr_contains=(
         f"{mixed.name}: entry 2: {reason}",
     )) == ""
