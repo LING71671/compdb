@@ -40,12 +40,26 @@ jobs:
           moon test --target wasm --deny-warn
           moon build --target wasm --deny-warn
           python tests/verify_cli.py
+      - name: Locate clangd for native integration
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v clangd >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends -y clangd
+          fi
+          clangd --version
       - name: Test native and verify the release executable
         run: |
           moon test --target native --deny-warn
           moon build --target native --release --deny-warn
-          python tests/verify_cli.py --binary ./_build/native/release/build/cmd/mooncompdb/mooncompdb.exe
+          extra=()
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            extra+=(--clangd)
+          fi
+          python tests/verify_cli.py --binary ./_build/native/release/build/cmd/mooncompdb/mooncompdb.exe "${extra[@]}"
       - name: Install the CLI from the checkout
         run: |
           moon install ./cmd/mooncompdb --bin ./_build/install
+          ./_build/install/mooncompdb --version
           ./_build/install/mooncompdb check examples/local.json --files --json
+          ./_build/install/mooncompdb plan examples/split-build.json --map-file examples/roots.json --rebase-relative --clangd --details --fail-on-review

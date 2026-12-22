@@ -25,6 +25,11 @@ test "merge two configurations and round-trip the database" {
   let report = @compdb.stats(rows)
   assert_eq(report.records, 2)
   assert_eq(report.files_with_variants, ["/work/app.c"])
+  let trace = @compdb.merge_report([debug, release, debug])
+  assert_eq(trace.summary.records, 3)
+  assert_eq(trace.summary.exact_repeats, 1)
+  assert_eq(trace.entries[0].origins.map(o => o.input), [1, 3])
+  assert_eq(trace.entries[1].origins.map(o => o.input), [2])
   let json = @compdb.encode(rows)
   assert_true(json.contains("\"tool_id\": 17"))
   let saved = @compdb.parse(json)
@@ -89,3 +94,81 @@ test "review a Windows command before moving the tree" {
 ```
 
 如果只想得到参数数组，可以用 `normalize_entry` 处理一条记录，或用 `split_command` 拆分一段命令。两者都需要显式给出 `@compdb.Windows` 或 `@compdb.Posix`，不会启动编译器。
+
+## 让相对工作目录和搜索目录对应到实际位置
+
+库只看到传入的字符串。读取多份数据库时，先把每份数据库的父目录传给 `resolve_directory`，再合并结果。`include_directories` 提取编译器显式指定的头文件搜索目录，返回参数编号、选项名和路径，方便调用者自己检查磁盘。
+
+```mbt check
+///|
+test "use the database parent and inspect explicit search paths" {
+  let row = @compdb.parse(
+      (
+        #|[{"directory":"build","file":"app.c","command":"cc -I 'generated files' app.c","tool_id":7}]
+      ),
+    )[0]
+  let first = @compdb.resolve_directory(row, "/home/one")
+  let second = @compdb.resolve_directory(row, "/home/two")
+  assert_eq(@compdb.merge([[first], [second]]).length(), 2)
+  assert_eq(@compdb.source_path(first), "/home/one/build/app.c")
+  let paths = @compdb.include_directories(first, quoting=@compdb.Posix)
+  assert_eq(paths[0].argument, 3)
+  assert_eq(paths[0].flag, "-I")
+  assert_eq(paths[0].path, "/home/one/build/generated files")
+  let editor = @compdb.clangd_entry(first)
+  assert_true(@compdb.extension_keys(editor).is_empty())
+  assert_eq(@compdb.extension_keys(first), ["tool_id"])
+}
+```
+
+## 一次迁移多棵目录树
+
+`parse_mappings` 读取映射数组，调用者也可以直接构造 `Array[@compdb.Mapping]`。每个原始路径只选目录边界匹配且最长的一条规则。预检和实际迁移应传入同一组映射与选项。
+
+```mbt check
+///|
+test "move source and build independently and export a clangd copy" {
+  let rows = @compdb.parse(
+    (
+      #|[{"directory":"build","file":"../src/a.c","arguments":["cc","-I../src/inc","-Igenerated","../src/a.c"],"tool_id":7}]
+    ),
+  )
+  let rules = @compdb.parse_mappings(
+    (
+      #|[{"from":"/project","to":"/code"},{"from":"/project/build","to":"/cache/debug"}]
+    ),
+  )
+  let database_dir = "/project"
+  let rebase_relative = true
+  let clangd = true
+  let plan = @compdb.plan_many(
+    rows,
+    rules,
+    database_dir~,
+    rebase_relative~,
+    clangd~,
+    details=true,
+  )
+  assert_true(plan.review.is_empty())
+  assert_eq(plan.changes[0].fields, [
+    "directory", "file", "arguments", "tool_id",
+  ])
+  let output = @compdb.remap_many(
+    rows,
+    rules,
+    database_dir~,
+    rebase_relative~,
+    clangd~,
+  )
+  assert_eq(output[0].directory, "/cache/debug")
+  assert_eq(output[0].file, "/code/src/a.c")
+  assert_eq(
+    output[0].arguments,
+    Some(["cc", "-I/code/src/inc", "-Igenerated", "/code/src/a.c"]),
+  )
+  assert_true(@compdb.extension_keys(output[0]).is_empty())
+  assert_eq(@compdb.extension_keys(rows[0]), ["tool_id"])
+}
+```
+
+`database_dir` 需要绝对路径。`rebase_relative=true` 只按路径分量计算新位置，无法判断符号链接指向哪里。默认保留扩展字段。仅在生成只接受标准字段的工具副本时传入 `clangd=true`。如果一条记录同时含有 `command` 和 `arguments`，先指定 `quoting` 校验两者。

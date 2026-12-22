@@ -1,0 +1,20 @@
+[
+  {
+    "directory": "C:/Work Area/build/Debug",
+    "file": "../../src/hello.c",
+    "output": "obj/hello.obj",
+    "arguments": [
+      "clang.exe",
+      "-I../../src/include",
+      "-I",
+      "generated",
+      "-isystem",
+      "C:/third-party/include",
+      "-c",
+      "../../src/hello.c",
+      "-o",
+      "obj/hello.obj"
+    ],
+    "metadata": {"target": "demo", "configuration": "Debug"}
+  }
+]

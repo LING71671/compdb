@@ -8,8 +8,8 @@ repository = "https://github.com/LING71671/compdb"
 
 license = "Apache-2.0"
 
-description = "Merge, check and relocate Clang JSON compilation databases."
+description = "Merge, inspect and relocate Clang compilation databases across source and build trees."
 
-keywords = [ "clang", "compdb", "cli" ]
+keywords = [ "clang", "clangd", "cmake", "compdb", "cli" ]
 
 preferred_target = "wasm"

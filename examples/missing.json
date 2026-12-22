@@ -2,7 +2,7 @@
   {
     "directory": ".",
     "file": "hello.c",
-    "arguments": ["cc", "-g", "-c", "hello.c"]
+    "arguments": ["cc", "-g", "-I", "missing-headers", "-c", "hello.c"]
   },
   {
     "directory": ".",

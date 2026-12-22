@@ -19,11 +19,33 @@ def verify_workflows(run, cli, repo, root, clangd=None):
     assert run("--version").strip() == f"mooncompdb {version}"
     assert run("-V") == run("--version")
     assert "--map-file" in run("--help")
+    verify_examples(run)
     verify_pipelines(run, cli, root)
     verify_include_checks(run, root)
     verify_mapping_options(run, root)
     verify_split_tree(run, root, clangd)
     print("PASS: stdin, exclusive outputs, include diagnostics and simultaneous directory mappings.")
+
+
+def verify_examples(run):
+    inputs = ("examples/debug.json", "examples/release.json", "examples/debug.json")
+    merged = json.loads(run("merge", *inputs))
+    assert len(merged) == 2 and "-g" in merged[0]["arguments"] and "-O3" in merged[1]["arguments"]
+    provenance = json.loads(run("merge", *inputs, "--report"))
+    assert [where["input"] for where in provenance["entries"][0]["origins"]] == [1, 3]
+    assert provenance["summary"]["files_with_variants"] == ["/work/src/hello.c"]
+    missing = json.loads(run("check", "examples/missing.json", "--files", "--includes", "--json", status=1))
+    assert [(i["entry"], i["code"]) for i in missing["issues"]] == [(1, "missing_include"), (2, "missing_file")]
+    assert missing["issues"][0]["argument"] == 4
+    flags = ("examples/split-build.json", "--map-file", "examples/roots.json", "--rebase-relative")
+    report = json.loads(run("plan", *flags, "--clangd", "--details", "--fail-on-review"))
+    assert report["changes"][0]["fields"] == ["directory", "file", "arguments", "metadata"]
+    assert "metadata" in json.loads(run("remap", *flags))[0]
+    row, = json.loads(run("remap", *flags, "--clangd"))
+    assert row["directory"] == "E:/cache/Debug" and row["file"] == "D:/workspace/src/hello.c"
+    assert row["arguments"][1] == "-ID:/workspace/src/include" and row["arguments"][7] == row["file"]
+    assert "generated" in row["arguments"] and row["output"] == "obj/hello.obj"
+    assert "C:/third-party/include" in row["arguments"] and "metadata" not in row
 
 
 def verify_pipelines(run, cli, root):
