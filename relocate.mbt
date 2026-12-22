@@ -28,38 +28,19 @@ fn root_path(path : String) -> String raise {
       "use an absolute directory below the filesystem root for each prefix",
     )
   }
+  let tail = if clean.has_prefix("//") { clean[2:] } else { clean[:] }
+  if tail.contains("//") || (tail.has_prefix("/") && clean.has_prefix("//")) {
+    raise Failure("prefix cannot contain empty path components")
+  }
+  if clean.has_prefix("//") && !tail.contains_char('/') {
+    raise Failure("a network prefix needs both a server and a share")
+  }
   for component in clean.split("/") {
     if component == "." || component == ".." {
       raise Failure("prefix cannot contain dot or parent components")
     }
   }
   clean
-}
-
-///|
-fn replace_path(path : String, old : String, dest : String) -> String raise {
-  let name = unix(path)
-  if name == old {
-    return dest
-  }
-  if name.has_prefix(old + "/") {
-    let suffix = name[old.length():]
-    let mut depth = 0
-    for part in suffix.split("/") {
-      match part {
-        "" | "." => ()
-        ".." => {
-          guard depth > 0 else {
-            raise Failure("path leaves the selected prefix through ..")
-          }
-          depth -= 1
-        }
-        _ => depth += 1
-      }
-    }
-    return dest + suffix.to_owned()
-  }
-  path
 }
 
 ///|
@@ -97,17 +78,16 @@ fn remap_prefix_map(
   arg : String,
   flag : String,
   mapping : StringView,
-  old : String,
-  dest : String,
+  rules : Mappings,
 ) -> String raise {
   guard mapping.split_once("=") is Some((source, recorded)) &&
     !recorded.contains_char('=') else {
-    if embedded_path(unix(arg), old) {
+    if rules.embedded(unix(arg)) {
       raise Failure("ambiguous prefix map, expected \{flag}SOURCE=REPLACEMENT")
     }
     return arg
   }
-  let path = replace_path(source.to_owned(), old, dest)
+  let path = rules.replace(source.to_owned())
   guard !path.contains_char('=') else {
     raise Failure("relocated prefix map source contains '='")
   }
@@ -115,11 +95,11 @@ fn remap_prefix_map(
 }
 
 ///|
-fn remap_arg(arg : String, old : String, dest : String) -> String raise {
+fn remap_arg(arg : String, rules : Mappings) -> String raise {
   let name = unix(arg)
   // Check complete paths first. A POSIX directory can start with /D or /I.
-  if drive_absolute(name) || name == old || name.has_prefix(old + "/") {
-    return replace_path(arg, old, dest)
+  if drive_absolute(name) || rules.matching(name) is Some(_) {
+    return rules.replace(arg)
   }
   if arg.has_prefix("-f") {
     for
@@ -127,7 +107,7 @@ fn remap_arg(arg : String, old : String, dest : String) -> String raise {
         "-fdebug-prefix-map=", "-ffile-prefix-map=", "-fmacro-prefix-map=",
       ] {
       if arg.strip_prefix(flag) is Some(mapping) {
-        return remap_prefix_map(arg, flag, mapping, old, dest)
+        return remap_prefix_map(arg, flag, mapping, rules)
       }
     }
   }
@@ -137,7 +117,7 @@ fn remap_arg(arg : String, old : String, dest : String) -> String raise {
     arg.split_once(":") is Some((flag, path)) &&
     !flag.contains_char('=') {
     if flag.compare_ignore_ascii_case("/LIBPATH") == 0 {
-      return flag.to_owned() + ":" + replace_path(path.to_owned(), old, dest)
+      return flag.to_owned() + ":" + rules.replace(path.to_owned())
     }
   } else if arg.has_prefix("-D") ||
     arg.has_prefix("-U") ||
@@ -157,7 +137,7 @@ fn remap_arg(arg : String, old : String, dest : String) -> String raise {
       let path = tail.to_owned()
       operand = unix(path)
       if absolute(operand) {
-        return flag + replace_path(path, old, dest)
+        return flag + rules.replace(path)
       }
       // A longer option may share a prefix with a short flag such as -o.
       // Still check the tail of -option=/work without flagging -I../work.
@@ -166,7 +146,7 @@ fn remap_arg(arg : String, old : String, dest : String) -> String raise {
   }
   // Plain relative operands like ../work/a.c can contain the string /work.
   // Slash-prefixed switches such as /CUSTOM:C:/work are not POSIX paths.
-  if embedded_path(operand, old) {
+  if rules.embedded(operand) {
     raise Failure("unrecognized embedded compiler path")
   }
   arg

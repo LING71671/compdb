@@ -49,8 +49,7 @@ fn changed_fields(before : Entry, after : Entry) -> Array[String] {
 ///|
 fn relocate(
   entry : Entry,
-  old : String,
-  target : String,
+  rules : Mappings,
   quoting : Quoting?,
   edits? : Array[Edit],
 ) -> Entry raise {
@@ -58,7 +57,7 @@ fn relocate(
     Some(style) => normalize_entry(entry, style)
     None => entry
   }
-  if current.command is Some(command) && unix(command).contains(old) {
+  if current.command is Some(command) && rules.mentions(command) {
     raise Failure(
       "opaque command mentions the old path. Choose --syntax windows or --syntax posix, or supply arguments",
     )
@@ -70,7 +69,7 @@ fn relocate(
   }
 
   fn map_path(field : String, path : String) -> Json raise {
-    let mapped = replace_path(path, old, target)
+    let mapped = rules.replace(path)
     note(field, path, mapped, None)
     Json::string(mapped)
   }
@@ -96,7 +95,7 @@ fn relocate(
         macro_value = true
         continue
       }
-      let value = remap_arg(arg, old, target) catch {
+      let value = remap_arg(arg, rules) catch {
         e => raise Failure("argument \{i+1}: \{error_message(e)}")
       }
       note("arguments", arg, value, Some(i + 1))
@@ -123,14 +122,25 @@ pub fn plan(
   quoting? : Quoting,
   details~ : Bool = false,
 ) -> Plan raise {
-  let old = root_path(from)
-  let target = root_path(dest)
+  plan_many(entries, [{ from, to: dest, }], quoting?, details~)
+}
+
+///|
+/// Preview simultaneous mappings. The longest matching directory wins.
+/// A blocked entry appears only in review, never as a partial edit.
+pub fn plan_many(
+  entries : Array[Entry],
+  mappings : Array[Mapping],
+  quoting? : Quoting,
+  details~ : Bool = false,
+) -> Plan raise {
+  let rules = Mappings::new(mappings)
   let changes = []
   let review = []
   let mut unchanged = 0
   for i, entry in entries {
     let edits = if details { Some([]) } else { None }
-    let mapped = relocate(entry, old, target, quoting, edits?) catch {
+    let mapped = relocate(entry, rules, quoting, edits?) catch {
       e => {
         review.push(Review::{
           entry: i + 1,
@@ -159,11 +169,21 @@ pub fn remap(
   dest : String,
   quoting? : Quoting,
 ) -> Array[Entry] raise {
-  let old = root_path(from)
-  let target = root_path(dest)
+  remap_many(entries, [{ from, to: dest, }], quoting?)
+}
+
+///|
+/// Apply all mappings once to the original values. Rules may overlap or swap
+/// roots. A bad mapping or an ambiguous record rejects the entire database.
+pub fn remap_many(
+  entries : Array[Entry],
+  mappings : Array[Mapping],
+  quoting? : Quoting,
+) -> Array[Entry] raise {
+  let rules = Mappings::new(mappings)
   let result = []
   for i, entry in entries {
-    let moved = relocate(entry, old, target, quoting) catch {
+    let moved = relocate(entry, rules, quoting) catch {
       e => raise Failure("entry \{i+1}: \{error_message(e)}")
     }
     result.push(moved)

@@ -14,11 +14,17 @@ pub fn normalize_entry(Entry, Quoting) -> Entry raise
 
 pub fn parse(String) -> Array[Entry] raise
 
+pub fn parse_mappings(String) -> Array[Mapping] raise
+
 pub fn parse_records(String) -> Array[Result[Entry, String]] raise
 
 pub fn plan(Array[Entry], String, String, quoting? : Quoting, details? : Bool) -> Plan raise
 
+pub fn plan_many(Array[Entry], Array[Mapping], quoting? : Quoting, details? : Bool) -> Plan raise
+
 pub fn remap(Array[Entry], String, String, quoting? : Quoting) -> Array[Entry] raise
+
+pub fn remap_many(Array[Entry], Array[Mapping], quoting? : Quoting) -> Array[Entry] raise
 
 pub fn resolve_directory(Entry, String) -> Entry raise
 
@@ -54,6 +60,12 @@ pub struct Entry {
   arguments : Array[String]?
   command : String?
   // private fields
+}
+
+#derive(@json.ToJson)
+pub(all) struct Mapping {
+  from : String
+  to : String
 }
 
 #derive(@json.ToJson)
