@@ -1,4 +1,20 @@
 ///|
+test "tolerate only an initial byte order mark in database and map files" {
+  let rows = @compdb.parse(
+    "\uFEFF[{\"directory\":\".\",\"file\":\"a\uFEFF.c\",\"arguments\":[\"cc\",\"a.c\"]}]",
+  )
+  assert_eq(rows[0].file, "a\uFEFF.c")
+  assert_eq(@compdb.parse_records("\uFEFF[]").length(), 0)
+  assert_eq(
+    @compdb.parse_mappings("\uFEFF[{\"from\":\"/src\",\"to\":\"/dst\"}]")[0].to,
+    "/dst",
+  )
+  for bad in ["\uFEFF\uFEFF[]", " \uFEFF[]"] {
+    assert_true((Some(@compdb.parse(bad)) catch { _ => None }) is None)
+  }
+}
+
+///|
 test "merge exact repeats but not flag variants" {
   let first =
     #|[{"directory":"/a","file":"x.c","arguments":["cc","-O0","x.c"],"custom":9}]

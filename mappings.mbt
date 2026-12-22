@@ -43,7 +43,7 @@ fn Mappings::new(input : Array[Mapping]) -> Mappings raise {
 /// Parse a nonempty JSON array of objects with exactly "from" and "to".
 /// Validate prefixes and reject duplicate keys or duplicate source directories.
 pub fn parse_mappings(source : String) -> Array[Mapping] raise {
-  let value = @json.parse(source, reject_duplicate_keys=true)
+  let value = parse_document(source)
   guard value is Array(items) else {
     raise Failure("expected a JSON array of directory mappings")
   }

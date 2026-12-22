@@ -66,12 +66,19 @@ fn record(item : Json) -> Entry raise {
 }
 
 ///|
+/// Tolerate one leading UTF-8 BOM from Windows editors without stripping
+/// embedded characters in names, macro values or extension fields.
+fn parse_document(source : String) -> Json raise {
+  let input = match source.strip_prefix("\uFEFF") {
+    Some(rest) => rest.to_owned()
+    None => source
+  }
+  @json.parse(input, reject_duplicate_keys=true, preserve_number_repr=true)
+}
+
+///|
 fn database_items(source : String) -> Array[Json] raise {
-  let value = @json.parse(
-    source,
-    reject_duplicate_keys=true,
-    preserve_number_repr=true,
-  )
+  let value = parse_document(source)
   guard value is Array(items) else { raise Failure("expected a JSON array") }
   items
 }
