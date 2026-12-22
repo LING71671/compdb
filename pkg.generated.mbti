@@ -20,6 +20,8 @@ pub fn plan(Array[Entry], String, String, quoting? : Quoting, details? : Bool) -
 
 pub fn remap(Array[Entry], String, String, quoting? : Quoting) -> Array[Entry] raise
 
+pub fn resolve_directory(Entry, String) -> Entry raise
+
 pub fn source_path(Entry) -> String
 
 pub fn split_command(String, Quoting) -> Array[String] raise

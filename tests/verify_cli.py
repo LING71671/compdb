@@ -98,6 +98,21 @@ def verify_check_reports(root):
         "entry 3", "entry 4", "entry 5", "entry 6", "entry 7")) == ""
     assert run("check", db, "--json", "--json", status=2) == ""
     assert run("merge", db, status=1, stderr_contains=("entry 3",)) == ""
+    # Relative working directories are based on the database's location, not cwd.
+    relative = [dict(directory="Debug", file="hello.c", arguments=args),
+                dict(directory=".", file="Release/hello.c", arguments=args)]
+    db.write_text(json.dumps(relative), encoding="utf-8")
+    for cwd in (root.parent, first, second):
+        report = json.loads(run("check", os.path.relpath(db, cwd), "--files", "--json", cwd=cwd))
+        assert report["records"] == 2 and report["issues"] == [], report
+    if os.name == "posix":
+        # Follow the symlink to read the JSON but keep the directory of the link.
+        link = first / "linked.json"
+        link.symlink_to(db)
+        db.write_text(json.dumps([dict(directory=".", file="hello.c", arguments=args)]),
+                      encoding="utf-8")
+        assert "OK" in run("check", link, "--files", cwd=second)
+        assert run("check", db, "--files", cwd=first, fail=True) == ""
     print("PASS: structured diagnostics retain record numbers and resolve each working directory.")
 
 

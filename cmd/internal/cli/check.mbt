@@ -68,6 +68,7 @@ async fn inspect_database(database : String, files : Bool) -> CheckReport {
     e => return failed("invalid_database", e)
   }
   let issues : Array[CheckIssue] = []
+  let base = @path.Path(database).dirname().to_string()
   for i, row in rows {
     match row {
       Err(reason) =>
@@ -79,8 +80,9 @@ async fn inspect_database(database : String, files : Bool) -> CheckReport {
         })
       Ok(entry) =>
         if files {
-          check_path(issues, i + 1, entry.directory, Directory)
-          check_path(issues, i + 1, @compdb.source_path(entry), Regular)
+          let resolved = @compdb.resolve_directory(entry, base)
+          check_path(issues, i + 1, resolved.directory, Directory)
+          check_path(issues, i + 1, @compdb.source_path(resolved), Regular)
         }
     }
   }

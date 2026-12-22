@@ -173,10 +173,44 @@ fn remap_arg(arg : String, old : String, dest : String) -> String raise {
 }
 
 ///|
+/// Anchor a path without looking up symlinks or simplifying parent components.
+fn under_directory(directory : String, path : String) -> String {
+  let name = unix(path)
+  if absolute(name) {
+    return name
+  }
+  let base = unix(directory)
+  if name == "." {
+    return base
+  }
+  if base == "." {
+    return name
+  }
+  base.trim_end(chars="/").to_owned() + "/" + name
+}
+
+///|
+/// Resolve a relative working directory against the directory containing
+/// its database. No filesystem access is performed. An absolute working
+/// directory, file names, flags and extension members are left intact.
+pub fn resolve_directory(entry : Entry, base : String) -> Entry raise {
+  guard !base.trim().is_empty() && !base.contains_char('\u0000') else {
+    raise Failure("expected a non-empty database directory without NUL")
+  }
+  if absolute(unix(entry.directory)) {
+    return entry
+  }
+  let obj = entry.raw.copy()
+  obj["directory"] = Json::string(under_directory(base, entry.directory))
+  record(Json::object(obj))
+}
+
+///|
 /// Relative file names in a database refer to each record's working directory.
 pub fn source_path(entry : Entry) -> String {
-  if absolute(unix(entry.file)) {
-    return unix(entry.file)
+  let file = unix(entry.file)
+  if absolute(file) {
+    return file
   }
-  unix(entry.directory).trim_end(chars="/").to_owned() + "/" + unix(entry.file)
+  unix(entry.directory).trim_end(chars="/").to_owned() + "/" + file
 }

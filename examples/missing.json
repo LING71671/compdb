@@ -1,11 +1,11 @@
 [
   {
-    "directory": "examples",
+    "directory": ".",
     "file": "hello.c",
     "arguments": ["cc", "-g", "-c", "hello.c"]
   },
   {
-    "directory": "examples",
+    "directory": ".",
     "file": "generated.c",
     "arguments": ["cc", "-O3", "-c", "generated.c"]
   }

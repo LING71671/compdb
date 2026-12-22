@@ -1,4 +1,31 @@
 ///|
+test "each relative working directory is anchored at its own database" {
+  let rows = @compdb.parse(
+    (
+      #|[{"directory":".","file":"a.c","arguments":["cc","a.c"],"metadata":{"id":3}},
+      #| {"directory":"../build","file":"../src/a.c","command":"cc ../src/a.c"},
+      #| {"directory":"D:\\out","file":"a.c","arguments":["cc","a.c"]}]
+    ),
+  )
+  let first = @compdb.resolve_directory(rows[0], "C:\\first")
+  let second = @compdb.resolve_directory(rows[0], "C:/second")
+  assert_eq(@compdb.source_path(first), "C:/first/a.c")
+  assert_eq(@compdb.merge([[first, second]]).length(), 2)
+  assert_eq(rows[0].directory, ".")
+  assert_true(@compdb.encode([first]).contains("\"metadata\""))
+  let parent = @compdb.resolve_directory(rows[1], "/home/data/link")
+  assert_eq(parent.directory, "/home/data/link/../build")
+  assert_eq(parent.command, rows[1].command)
+  assert_eq(@compdb.resolve_directory(rows[2], "/tmp").directory, "D:\\out")
+  for bad in ["", " ", "a\u0000b"] {
+    assert_true(
+      (Some(@compdb.resolve_directory(rows[0], bad)) catch { _ => None })
+      is None,
+    )
+  }
+}
+
+///|
 test "a real path component and attached or split paths can move" {
   let source =
     #|[{"file":"/work/src/a.c","directory":"/work/build","output":"/work/obj/a.o","arguments":["cc","-I/work/inc","-I/work-old/inc","-DNAME=/work/raw","--sysroot=/work/sys","-isystem","/work/sys/inc","/work/src/a.c"]}]
