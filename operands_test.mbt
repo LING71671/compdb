@@ -64,3 +64,57 @@ test "separate macros and the end-of-options marker protect flag-shaped literals
     ]),
   )
 }
+
+///|
+test "MSVC linker options preserve case and do not introduce include directories" {
+  let rows = @compdb.parse(
+    (
+      #|[{"directory":"C:/src","file":"x.c","arguments":[
+      #| "cl","/Iinc","x.c","/LiNk","/INCREMENTAL","/IMPLIB:C:\\src\\out.lib",
+      #| "/PDB:C:/src/a.pdb","/out:C:/src/app.exe","/LiBpAtH:C:/src/lib","@C:/src/link.rsp"]},
+      #| {"directory":"C:/src","file":"x.c","arguments":["cl","x.c","/link","/CUSTOM:C:/src/file"]}]
+    ),
+  )
+  let paths = @compdb.include_directories(rows[0])
+  assert_eq(paths.map(p => p.path), ["C:/src/inc"])
+  assert_eq(paths.map(p => p.argument), [2])
+  let moved = @compdb.remap([rows[0]], "C:/src", "D:/target")
+  assert_eq(
+    moved[0].arguments,
+    Some([
+      "cl", "/Iinc", "x.c", "/LiNk", "/INCREMENTAL", "/IMPLIB:D:/target/out.lib",
+      "/PDB:D:/target/a.pdb", "/out:D:/target/app.exe", "/LiBpAtH:D:/target/lib",
+      "@D:/target/link.rsp",
+    ]),
+  )
+  let report = @compdb.plan(rows, "C:/src", "D:/target")
+  assert_eq(report.review.map(r => r.entry), [2])
+  assert_true(report.review[0].reason.contains("argument 4"))
+}
+
+///|
+test "separate toolchain paths and stdout are distinct from sysroot search placeholders" {
+  let rows = @compdb.parse(
+    (
+      #|[{"directory":"/work","file":"a.c","arguments":["cc","--sysroot","/work","-resource-dir","/work/tools","-o","-","a.c"]},
+      #| {"directory":"/work","file":"a.c","arguments":["cc","-I=relative","a.c"]},
+      #| {"directory":"/work","file":"a.c","arguments":["cc","-I=/work/inc","a.c"]}]
+    ),
+  )
+  let report = @compdb.plan(rows, "/work", "/new")
+  assert_eq(report.review.map(r => r.entry), [3])
+  let moved = @compdb.remap([rows[0], rows[1]], "/work", "/new")
+  assert_eq(
+    moved[0].arguments,
+    Some([
+      "cc", "--sysroot", "/new", "-resource-dir", "/new/tools", "-o", "-", "a.c",
+    ]),
+  )
+  assert_eq(moved[1].arguments, rows[1].arguments)
+  let split = @compdb.plan_many(
+    rows,
+    [{ from: "/work", to: "/new", }],
+    rebase_relative=true,
+  )
+  assert_eq(split.review.map(r => r.entry), [2, 3])
+}

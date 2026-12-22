@@ -31,12 +31,12 @@ async fn read_database(
     None
   }
   entries.mapi((i, entry) => {
-    let row = if base is Some(dir) {
-      @compdb.resolve_directory(entry, dir)
-    } else {
-      entry
-    }
     try {
+      let row = if base is Some(dir) {
+        @compdb.resolve_directory(entry, dir)
+      } else {
+        entry
+      }
       let normalized = match quoting {
         Some(style) => @compdb.normalize_entry(row, style)
         None => row

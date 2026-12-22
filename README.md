@@ -129,6 +129,8 @@ moon run cmd/main -- check examples/missing.json --files --json
 
 `entry` 从 1 开始，保留原始位置。脚本可使用 `code` 分类。记录结构错误为 `invalid_entry`，文件系统检查会区分 `missing_directory`、`not_directory`、`missing_file`、`not_regular_file` 和 `path_error`。整份输入无法读取或解析时，报告中会出现 `read_error` 或 `invalid_database`，省略 `records` 和 `entry`。检查通过时，`issues` 为空，退出码为 0。
 
+Windows 的 [`D:folder` 这类路径](https://learn.microsoft.com/zh-cn/dotnet/standard/io/file-path-formats) 依赖 D 盘各自的当前目录。数据库没有保存这个状态。检查工作目录、源文件或头文件目录时，工具会分别报告 `invalid_directory`、`invalid_file` 或 `invalid_include`，并继续检查后面的记录。请先在构建机上确认实际路径，再填入完整的盘符和目录。
+
 同一示例加上 `--includes` 会多出第 1 条记录的 `missing_include`。报告里的 `flag` 为 `-I`，`argument` 为 4，指向真正包含路径的参数。路径存在但不是目录时报告 `include_not_directory`。命令、搜索选项和 clangd 兼容性问题分别使用 `syntax_required`、`invalid_command`、`invalid_include`、`extra_fields` 和 `clangd_incompatible`。
 
 ## 如何读迁移预检报告
@@ -191,6 +193,8 @@ moon run cmd/main -- plan examples/cmake-windows.json 'C:/Work Area' 'D:/workspa
 对 [GCC 前缀映射](https://gcc.gnu.org/onlinedocs/gcc/Debugging-Options.html) 和 [Clang 的同类选项](https://clang.llvm.org/docs/ClangCommandLineReference.html)，支持 `-fdebug-prefix-map`、`-ffile-prefix-map`、`-fmacro-prefix-map`。右侧写入产物的名称保持原值。涉及旧路径的映射如果有多余的 `=`，或新目录会引入额外的 `=`，工具会要求复核。
 
 Windows 下也会改写 [`/LIBPATH:` 链接器搜索目录](https://learn.microsoft.com/en-us/cpp/build/reference/libpath-additional-libpath)。例如 `/LIBPATH:C:/Work Area/lib` 迁移后为 `/LIBPATH:D:/workspace/lib`。选项名保留原有大小写，目录匹配仍区分大小写。
+
+遇到 MSVC 的 [`/link` 分隔符](https://learn.microsoft.com/en-us/cpp/build/reference/link-pass-options-to-linker) 后，工具只识别链接器的 `/LIBPATH:`、`/IMPLIB:`、`/OUT:`、`/PDB:`、响应文件和独立路径。`check --includes` 会跳过这部分参数，避免把 `/INCREMENTAL` 误读为 `/I` 搜索目录。
 
 ## 行为与边界
 

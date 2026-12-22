@@ -61,12 +61,7 @@ fn Relocation::path(self : Relocation, path : String) -> String raise {
   if !self.rebase || name.is_empty() {
     return path
   }
-  if name.length() >= 2 &&
-    name[1].to_char() == Some(':') &&
-    name[0].to_char() is Some(letter) &&
-    letter.is_ascii_alphabetic() {
-    raise Failure("drive-relative paths require an explicit absolute path")
-  }
+  check_drive(name)
   let source = lexical_path(under_directory(self.before, name))
   let target = self.rules.replace(source)
   let implied = Some(lexical_path(under_directory(self.after, name))) catch {

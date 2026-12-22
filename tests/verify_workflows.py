@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import json
 import os
+import posixpath
 import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
+from itertools import product
 
 
 def encode(value):
@@ -22,7 +24,9 @@ def verify_workflows(run, cli, repo, root, clangd=None):
     verify_examples(run)
     verify_pipelines(run, cli, root)
     verify_include_checks(run, root)
+    verify_windows_paths(run, root)
     verify_mapping_options(run, root)
+    verify_relative_matrix(run)
     verify_split_tree(run, root, clangd)
     print("PASS: stdin, exclusive outputs, include diagnostics and simultaneous directory mappings.")
 
@@ -185,6 +189,38 @@ def verify_include_checks(run, root):
     assert [i["entry"] for i in repeated["issues"]] == [1, 2, 3]
 
 
+def verify_windows_paths(run, root):
+    # These scenarios must also work on a non-Windows host processing an
+    # exported database. No local drive or MSVC installation is necessary.
+    db = root / "windows.json"
+    good = dict(directory="one", file="main.c", arguments=[
+        "cl", "/Ilocal inc", "main.c", "/link", "/INCREMENTAL", "/IMPLIB:out.lib",
+    ])
+    db.write_bytes(encode([
+        {**good, "directory": "D:folder"},
+        {**good, "file": "D:main.c"},
+        {**good, "arguments": ["cl", "/I", "D:headers", "main.c"]},
+        good,
+        {**good, "file": "missing.c"},
+    ]))
+    report = json.loads(run("check", db, "--includes", "--files", "--json", status=1))
+    assert report["records"] == 5
+    assert [(i["entry"], i["code"]) for i in report["issues"]] == [
+        (1, "invalid_directory"), (2, "invalid_file"),
+        (3, "invalid_include"), (5, "missing_file"),
+    ], report
+    assert [i["path"] for i in report["issues"][:2]] == ["D:folder", "D:main.c"]
+    assert "argument 3" in report["issues"][2]["reason"]
+    paths = json.loads(run("check", db, "--includes", "--json", status=1))
+    assert [i["code"] for i in paths["issues"]] == ["invalid_directory", "invalid_include"]
+    assert run("merge", db, "--resolve-directories", fail=True,
+               stderr_contains=("entry 1", "drive-relative")) == ""
+    flags = (db, "C:/src", "E:/out", "--rebase-relative")
+    plan = json.loads(run("plan", *flags, "--fail-on-review", status=1))
+    assert [r["entry"] for r in plan["review"]] == [1, 2, 3], plan
+    assert run("remap", *flags, fail=True, stderr_contains=("entry 1", "drive-relative")) == ""
+
+
 def verify_mapping_options(run, root):
     db = root / "commands.json"
     map_file = root / "moving roots.json"
@@ -230,6 +266,62 @@ def verify_mapping_options(run, root):
     assert not refusal.exists()
     assert run("plan", db, "--map", "/a", "/b", "--map", "/a/", "/c",
                fail=True, stderr_contains=("mapping 2", "mapping 1")) == ""
+
+
+def verify_relative_matrix(run):
+    """Compare split, nested and swapped roots to independent POSIX path operations."""
+    rules = {"/work": "/sdk", "/sdk": "/work",
+             "/work/src": "/new tree/源码", "/work/out": "/cache"}
+
+    def move(value):
+        parents = [p for p in rules if posixpath.commonpath([p, value]) == p]
+        if not parents:
+            return value
+        parent = max(parents, key=len)
+        return posixpath.normpath(posixpath.join(rules[parent], posixpath.relpath(value, parent)))
+
+    def record(directory, source, include, output):
+        return dict(directory=directory, file=source, output=output, tool={"build": "Debug"},
+                    arguments=["cc", "-I" + include, "-DROOT=/work/src", "-o", output, source])
+
+    rows, expected = [], []
+    for directory, source, include in product(
+        ["/work/out", "/work/out/dbg", "/work/src", "/work/src/gen", "/work/lib",
+         "/work-old/out", "/sdk/bin", "/other/build"],
+        ["app.c", "./app.c", "../src/file.c", "../out/foo.c", "../../sdk/main.c",
+         ".././include/../gen.c", "../../work/src/源.c"],
+        ["include", "../src/inc", "../../work/out/generated", "../lib/headers", "../../sdk"],
+    ):
+        dest = move(directory)
+
+        def operand(name):
+            target = move(posixpath.abspath(posixpath.join(directory, name)))
+            relative = posixpath.normpath(posixpath.join(dest, name))
+            return name if target == relative else target
+
+        output = "../out/result.o"
+        rows.append(record(directory, source, include, output))
+        expected.append(record(dest, operand(source), operand(include), operand(output)))
+    args = ["-", "--rebase-relative"]
+    for old, new in rules.items():
+        args.extend(["--map", old, new])
+    data = encode(rows)
+    actual = json.loads(run("remap", *args, data=data))
+    report = json.loads(run("plan", *args, "--details", "--fail-on-review", data=data))
+    assert report["records"] == len(actual) == len(rows)
+    edits = {item["entry"]: item["edits"] for item in report["changes"]}
+    assert report["unchanged"] == len(rows) - len(edits)
+    for i, (original, result, target) in enumerate(zip(rows, actual, expected), 1):
+        assert result == target, (i, original, result, target)
+        # Replaying the public preview must yield exactly the emitted row.
+        for edit in edits.get(i, []):
+            field = edit["field"]
+            container = original if field != "arguments" else original[field]
+            key = field if field != "arguments" else edit["argument"] - 1
+            assert container[key] == edit["before"] != edit["after"]
+            container[key] = edit["after"]
+        assert original == result, (i, edits.get(i))
+    print(f"PASS: {len(rows)} relative tree moves agree with POSIX paths and replayed previews.")
 
 
 def verify_split_tree(run, root, clangd):

@@ -21,6 +21,10 @@ pub fn clangd_entry(entry : Entry) -> Entry raise {
   guard absolute(unix(entry.directory)) else {
     raise Failure("clangd export requires an absolute working directory")
   }
+  check_drive(entry.file)
+  if entry.output is Some(path) {
+    check_drive(path)
+  }
   if entry.command is Some(_) && entry.arguments is Some(_) {
     raise Failure(
       "verify command and arguments with --syntax windows or --syntax posix before clangd export",

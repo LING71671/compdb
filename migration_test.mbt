@@ -116,3 +116,18 @@ test "split macro definitions stay literal while adjacent include paths move" {
     Some(["cl", "/D", "ROOT=C:/src/data dir", "/ID:/new/inc", "b.c"]),
   )
 }
+
+///|
+test "rewriting arguments cannot silently disagree with a second opaque command" {
+  let entries = @compdb.parse(
+    (
+      #|[{"directory":"/work","file":"x.c","arguments":["cc","/work/x.c"],"command":"cc x.c"}]
+    ),
+  )
+  let report = @compdb.plan(entries, "/work", "/dest")
+  assert_true(report.changes.is_empty())
+  assert_eq(report.review.length(), 1)
+  assert_true(report.review[0].reason.contains("opaque command"))
+  let checked = @compdb.plan(entries, "/work", "/dest", quoting=@compdb.Posix)
+  assert_true(checked.review[0].reason.contains("disagree"))
+}

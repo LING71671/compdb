@@ -6,6 +6,11 @@ test "CMake Windows command with attached quoted includes and an empty argument"
     "C:\\Program Files\\LLVM\\clang.exe", "-ID:\\src dir\\include", "", "a b\\",
     "-DNAME=\"demo\"", "-c", "D:\\src\\app.c",
   ])
+  let doubled =
+    #|cl "one""two" "" x.c
+  assert_eq(@compdb.split_command(doubled, @compdb.Windows), [
+    "cl", "one\"two", "", "x.c",
+  ])
 }
 
 ///|

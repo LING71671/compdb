@@ -107,10 +107,41 @@ async fn Inspection::check_entry(
   base : String,
   opts : Options,
 ) -> Unit {
-  if opts.files {
-    let resolved = @compdb.resolve_directory(entry, base)
-    self.check_path(index, resolved.directory, Directory)
-    self.check_path(index, @compdb.source_path(resolved), Regular)
+  // Normalize once for both consumers. A command error does not prevent
+  // independent file checks or reporting non-standard field names.
+  let normalized = match opts.quoting {
+    Some(style) =>
+      Some(@compdb.normalize_entry(entry, style)) catch {
+        e => {
+          self.report(index, "invalid_command", describe_error(e))
+          None
+        }
+      }
+    None => Some(entry)
+  }
+  let resolved = if opts.files || opts.includes {
+    Some(@compdb.resolve_directory(normalized.unwrap_or(entry), base)) catch {
+      e => {
+        self.report(
+          index,
+          "invalid_directory",
+          describe_error(e),
+          path=entry.directory,
+        )
+        None
+      }
+    }
+  } else {
+    None
+  }
+  if opts.files && resolved is Some(anchored) {
+    self.check_path(index, anchored.directory, Directory)
+    try @compdb.checked_source_path(anchored) catch {
+      e =>
+        self.report(index, "invalid_file", describe_error(e), path=entry.file)
+    } noraise {
+      file => self.check_path(index, file, Regular)
+    }
   }
   if opts.clangd {
     let keys = @compdb.extension_keys(entry)
@@ -122,27 +153,19 @@ async fn Inspection::check_entry(
       )
     }
   }
-  let row = match opts.quoting {
-    Some(style) =>
-      @compdb.normalize_entry(entry, style) catch {
-        e => return self.report(index, "invalid_command", describe_error(e))
-      }
-    None => entry
-  }
+  guard normalized is Some(row) else { return }
   if opts.clangd {
     ignore(@compdb.clangd_entry(row)) catch {
       e => self.report(index, "clangd_incompatible", describe_error(e))
     }
   }
-  if opts.includes {
+  if opts.includes && resolved is Some(anchored) {
     if row.command is Some(_) {
       return self.report(
         index, "syntax_required", "choose --syntax windows or --syntax posix to check includes",
       )
     }
-    let paths = @compdb.include_directories(
-      @compdb.resolve_directory(row, base),
-    ) catch {
+    let paths = @compdb.include_directories(anchored) catch {
       e => return self.report(index, "invalid_include", describe_error(e))
     }
     for search in paths {

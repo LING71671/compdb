@@ -46,7 +46,8 @@ test "malformed databases fail before merge" {
   for
     invalid in [
       "{}", "[false]", "[{}]", "[{\"file\":\"f\",\"directory\":\"d\",\"arguments\":[]}]",
-      "[{\"file\":\"f\",\"directory\":\"d\",\"arguments\":[1]}]",
+      "[{\"file\":\"f\",\"directory\":\"d\",\"arguments\":[1]}]", "[{\"file\":\"f\",\"directory\":\"d\",\"arguments\":true}]",
+      "[{\"file\":\"f\",\"directory\":\"d\"}]",
     ] {
     assert_true((Some(@compdb.parse(invalid)) catch { _ => None }) is None)
   }

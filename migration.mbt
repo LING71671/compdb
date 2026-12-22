@@ -62,6 +62,7 @@ fn relocate(
   }
   let before = if database_dir is Some(dir) &&
     !absolute(unix(current.directory)) {
+    check_drive(current.directory)
     lexical_path(under_directory(dir, current.directory))
   } else {
     current.directory

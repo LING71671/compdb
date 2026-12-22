@@ -172,3 +172,69 @@ test "path aliases cannot bypass a more specific rule" {
   ])
   assert_eq(report.review.map(r => r.entry), [1, 2, 3])
 }
+
+///|
+test "drive-relative paths cannot be anchored to another drive's working directory" {
+  let rows = @compdb.parse(
+    (
+      #|[{"directory":"D:folder","file":"x.c","arguments":["cl","x.c"]},
+      #| {"directory":"C:/src","file":"D:x.c","arguments":["cl","D:x.c"]},
+      #| {"directory":"C:/src","file":"x.c","arguments":["cl","/ID:headers","x.c"]},
+      #| {"directory":"C:/src","file":"x.c","output":"D:x.obj","arguments":["cl","x.c"]}]
+    ),
+  )
+  let report = @compdb.plan_many(
+    rows,
+    [{ from: "C:/src", to: "E:/tree", }],
+    database_dir="C:/db",
+    rebase_relative=true,
+  )
+  assert_eq(report.review.map(r => r.entry), [1, 2, 3, 4])
+  assert_true(report.review.all(r => r.reason.contains("drive-relative")))
+  assert_true(
+    (Some(@compdb.resolve_directory(rows[0], "C:/db")) catch { _ => None })
+    is None,
+  )
+  assert_eq(@compdb.source_path(rows[1]), "D:x.c")
+  assert_true(
+    (Some(@compdb.checked_source_path(rows[1])) catch { _ => None }) is None,
+  )
+  assert_eq(@compdb.checked_source_path(rows[2]), "C:/src/x.c")
+  for row in [rows[0], rows[2]] {
+    assert_true(
+      (Some(@compdb.include_directories(row)) catch { _ => None }) is None,
+    )
+  }
+  for row in [rows[1], rows[3]] {
+    assert_true((Some(@compdb.clangd_entry(row)) catch { _ => None }) is None)
+  }
+}
+
+///|
+test "moving to a shallower directory preserves directory suffixes across the new root" {
+  let rows = @compdb.parse(
+    (
+      #|[{"directory":"/a/b/c","file":"x.c","arguments":["cc","-I../../include/","x.c"]}]
+    ),
+  )
+  let moved = @compdb.remap_many(
+    rows,
+    [{ from: "/a/b/c", to: "/target", }],
+    rebase_relative=true,
+  )
+  assert_eq(moved[0].arguments, Some(["cc", "-I/a/include/", "x.c"]))
+}
+
+///|
+test "a plain file name and a local include stay relative to a local database" {
+  let row = @compdb.parse(
+      (
+        #|[{"directory":".","file":"main.c","arguments":["cc","-Iinc","main.c"]}]
+      ),
+    )[0]
+  let resolved = @compdb.resolve_directory(row, ".")
+  assert_eq(@compdb.include_directories(resolved)[0].path, "inc")
+  assert_true(
+    (Some(@compdb.resolve_directory(row, "D:dir")) catch { _ => None }) is None,
+  )
+}

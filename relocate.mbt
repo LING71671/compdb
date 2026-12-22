@@ -8,11 +8,25 @@ fn unix(path : String) -> String {
 
 ///|
 fn drive_absolute(path : String) -> Bool {
-  path.length() >= 3 &&
+  drive_prefix(path) && path.length() >= 3 && path[2].to_char() == Some('/')
+}
+
+///|
+fn drive_prefix(path : String) -> Bool {
+  path.length() >= 2 &&
   path[1].to_char() == Some(':') &&
-  path[2].to_char() == Some('/') &&
   path[0].to_char() is Some(letter) &&
   letter.is_ascii_alphabetic()
+}
+
+///|
+/// Windows keeps a separate current directory for each drive. A database
+/// cannot tell us where D:folder points, even if we know its own parent.
+fn check_drive(path : String) -> Unit raise {
+  let name = unix(path)
+  if drive_prefix(name) && !drive_absolute(name) {
+    raise Failure("drive-relative paths require an explicit absolute path")
+  }
 }
 
 ///|
@@ -173,20 +187,32 @@ pub fn resolve_directory(entry : Entry, base : String) -> Entry raise {
   guard !base.trim().is_empty() && !base.contains_char('\u0000') else {
     raise Failure("expected a non-empty database directory without NUL")
   }
+  check_drive(entry.directory)
   if absolute(unix(entry.directory)) {
     return entry
   }
+  check_drive(base)
   let obj = entry.raw.copy()
   obj["directory"] = Json::string(under_directory(base, entry.directory))
   record(Json::object(obj))
 }
 
 ///|
-/// Relative file names in a database refer to each record's working directory.
+/// Relative file names refer to the record's working directory. Leave a
+/// drive-relative name as written when computing a display or grouping key.
 pub fn source_path(entry : Entry) -> String {
   let file = unix(entry.file)
-  if absolute(file) {
+  if absolute(file) || drive_prefix(file) {
     return file
   }
   unix(entry.directory).trim_end(chars="/").to_owned() + "/" + file
+}
+
+///|
+/// Return a path for a filesystem lookup. Reject drive-relative names, whose
+/// meaning would depend on the host's current directory for that drive.
+pub fn checked_source_path(entry : Entry) -> String raise {
+  check_drive(entry.directory)
+  check_drive(entry.file)
+  source_path(entry)
 }

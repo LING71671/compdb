@@ -110,7 +110,7 @@ test "use the database parent and inspect explicit search paths" {
   let first = @compdb.resolve_directory(row, "/home/one")
   let second = @compdb.resolve_directory(row, "/home/two")
   assert_eq(@compdb.merge([[first], [second]]).length(), 2)
-  assert_eq(@compdb.source_path(first), "/home/one/build/app.c")
+  assert_eq(@compdb.checked_source_path(first), "/home/one/build/app.c")
   let paths = @compdb.include_directories(first, quoting=@compdb.Posix)
   assert_eq(paths[0].argument, 3)
   assert_eq(paths[0].flag, "-I")

@@ -6,6 +6,8 @@ import {
 }
 
 // Values
+pub fn checked_source_path(Entry) -> String raise
+
 pub fn clangd_entry(Entry) -> Entry raise
 
 pub fn encode(Array[Entry]) -> String

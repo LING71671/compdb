@@ -110,6 +110,9 @@ test "invalid, empty or duplicate mappings fail even on an empty database" {
       [],
       [original, original],
       [original, { from: "/lib", to: "../unsafe", }],
+      [{ from: "//server", to: "/out", }],
+      [{ from: "///src", to: "/out", }],
+      [{ from: "/bad//name", to: "/out", }],
     ] {
     assert_true(
       (Some(@compdb.plan_many([], rules)) catch { _ => None }) is None,
@@ -141,4 +144,21 @@ test "any ambiguous mapping prevents output but preflight retains all row number
   assert_true(
     (Some(@compdb.remap_many(rows, rules)) catch { _ => None }) is None,
   )
+}
+
+///|
+test "parent components must stay within the selected prefix even if the path returns" {
+  let entries = @compdb.parse(
+    (
+      #|[{"directory":"/work/src/../build","file":"x.c","arguments":["cc","x.c"]},
+      #| {"directory":"/work/../work/build","file":"x.c","arguments":["cc","x.c"]},
+      #| {"directory":"//server","file":"x.c","arguments":["cc","x.c"]}]
+    ),
+  )
+  let result = @compdb.plan(entries, "/work", "/dest", details=true)
+  assert_eq(result.changes.length(), 1)
+  assert_eq(result.changes[0].edits.unwrap()[0].after, "/dest/src/../build")
+  assert_eq(result.review.map(r => r.entry), [2, 3])
+  assert_true(result.review[0].reason.contains("leaves"))
+  assert_true(result.review[1].reason.contains("share"))
 }

@@ -35,6 +35,23 @@ let path_flags : ReadOnlyArray[String] = [
 ]
 
 ///|
+/// After MSVC /link, switches such as /INCREMENTAL are no longer /I
+/// search paths. Rewrite only known linker path options and response files.
+fn linker_operand(arg : String) -> Operand {
+  if arg.split_once(":") is Some((flag, value)) {
+    for known in ["/LIBPATH", "/IMPLIB", "/OUT", "/PDB"] {
+      if flag.compare_ignore_ascii_case(known) == 0 {
+        return Path(flag.to_owned() + ":", value.to_owned(), true)
+      }
+    }
+  }
+  if arg.strip_prefix("@") is Some(path) {
+    return Path("@", path.to_owned(), true)
+  }
+  Bare
+}
+
+///|
 fn path_operand(arg : String) -> Operand? {
   if arg.has_prefix("-f") {
     for
@@ -85,6 +102,7 @@ fn visit_operands(
 ) -> Unit raise {
   let mut i = 0
   let mut positional = false
+  let mut linker = false
   while i < args.length() {
     let arg = args[i]
     let name = unix(arg)
@@ -94,6 +112,12 @@ fn visit_operands(
       drive_absolute(name) ||
       (rules is Some(map) && map.matching(name) is Some(_)) {
       Bare
+    } else if linker {
+      linker_operand(arg)
+    } else if arg.compare_ignore_ascii_case("/link") == 0 {
+      linker = true
+      i += 1
+      continue
     } else if arg == "--" {
       positional = true
       i += 1
@@ -151,12 +175,14 @@ pub fn include_directories(
       "command requires --syntax windows or --syntax posix for include checks",
     )
   }
+  check_drive(row.directory)
   let result = []
   visit_operands(args, row.file, None, (i, operand) => {
     if operand is Path(flag, path, _) && include_flag(flag) {
       guard !path.is_empty() else {
         raise Failure("empty search directory for \{flag}")
       }
+      check_drive(path)
       if path.has_prefix("=") || path.has_prefix("$SYSROOT") {
         raise Failure(
           "sysroot-relative search path requires an explicit directory",
