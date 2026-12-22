@@ -6,7 +6,7 @@ let usage =
   #|MoonCompDB — work with Clang JSON compilation databases
   #|  mooncompdb check FILE [--files] [--includes] [--syntax STYLE] [--clangd] [--json]
   #|  mooncompdb stats FILE [--syntax STYLE] [--clangd]
-  #|  mooncompdb merge FILE ... [--syntax STYLE] [--resolve-directories] [--clangd] [-o FILE]
+  #|  mooncompdb merge FILE ... [--syntax STYLE] [--resolve-directories] [--clangd] [--report | -o FILE]
   #|  mooncompdb normalize FILE --syntax STYLE [--resolve-directories] [--clangd] [-o FILE]
   #|  mooncompdb plan FILE MAPPINGS [OPTIONS] [--details] [--fail-on-review]
   #|  mooncompdb remap FILE MAPPINGS [OPTIONS] [-o FILE]
@@ -18,6 +18,7 @@ let usage =
   #|Use --rebase-relative when moving sources and build directories separately.
   #|Use the original build host's syntax to convert command strings to arguments.
   #|--resolve-directories anchors relative working directories to each input's parent.
+  #|merge --report links each output record to its one-based input and entry numbers.
   #|--clangd resolves working directories and drops extension fields in the output.
   #|check --clangd reports compatibility issues without launching clangd.
   #|--includes checks explicit header search directories without running a compiler.
@@ -109,7 +110,17 @@ async fn run(args : ArrayView[String]) -> Unit {
           read_database(file, quoting?, resolve_directories~, clangd~),
         )
       }
-      write_database(@compdb.merge(inputs), opts.output)
+      if opts.report {
+        let report = @compdb.merge_report(inputs)
+        let json : Json = {
+          "inputs": ToJson::to_json(opts.inputs),
+          "summary": ToJson::to_json(report.summary),
+          "entries": ToJson::to_json(report.entries),
+        }
+        @stdio.stdout.text.write(json.stringify(indent=2) + "\n")
+      } else {
+        write_database(@compdb.merge(inputs), opts.output)
+      }
     }
     "normalize" =>
       write_database(

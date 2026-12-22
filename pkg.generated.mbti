@@ -16,6 +16,8 @@ pub fn include_directories(Entry, quoting? : Quoting) -> Array[IncludeDirectory]
 
 pub fn merge(Array[Array[Entry]]) -> Array[Entry]
 
+pub fn merge_report(Array[Array[Entry]]) -> MergeReport
+
 pub fn normalize_entry(Entry, Quoting) -> Entry raise
 
 pub fn parse(String) -> Array[Entry] raise
@@ -79,6 +81,25 @@ pub struct IncludeDirectory {
 pub(all) struct Mapping {
   from : String
   to : String
+}
+
+#derive(@json.ToJson)
+pub struct MergeRecord {
+  entry : Int32
+  file : String
+  origins : Array[Origin]
+}
+
+#derive(@json.ToJson)
+pub struct MergeReport {
+  summary : Report
+  entries : Array[MergeRecord]
+}
+
+#derive(@json.ToJson)
+pub struct Origin {
+  input : Int32
+  entry : Int32
 }
 
 #derive(@json.ToJson)

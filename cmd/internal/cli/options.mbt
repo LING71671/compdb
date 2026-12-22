@@ -19,6 +19,7 @@ priv struct Options {
   includes : Bool
   json : Bool
   clangd : Bool
+  report : Bool
 }
 
 ///|
@@ -31,6 +32,7 @@ fn supports(command : String, flag : String) -> Bool {
     "--output" =>
       command == "merge" || command == "normalize" || command == "remap"
     "--resolve-directories" => command == "merge" || command == "normalize"
+    "--report" => command == "merge"
     "--syntax" | "--clangd" => true
     _ => false
   }
@@ -98,6 +100,11 @@ fn parse_options(args : ArrayView[String]) -> Options raise {
     None => None
   }
   let map_file = flags.get("--map-file")
+  if flags.contains("--report") && flags.contains("--output") {
+    raise UsageError(
+      "merge --report prints a report and cannot create an output database",
+    )
+  }
   if command == "plan" || command == "remap" {
     if inputs.length() == 3 {
       mappings.insert(0, { from: inputs[1], to: inputs[2], })
@@ -138,5 +145,6 @@ fn parse_options(args : ArrayView[String]) -> Options raise {
     includes: flags.contains("--includes"),
     json: flags.contains("--json"),
     clangd: flags.contains("--clangd"),
+    report: flags.contains("--report"),
   }
 }

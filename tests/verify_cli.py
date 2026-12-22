@@ -199,6 +199,15 @@ def verify_zlib(archive, root):
         combined = root / f"{name}.json"
         combined.write_text(run("merge", *paths, paths[0]), encoding="utf-8")
         records = json.loads(combined.read_bytes())
+        trace = json.loads(run("merge", *paths, paths[0], "--report"))
+        first_count = len(json.loads(paths[0].read_bytes()))
+        assert trace["summary"]["unique_commands"] == len(records)
+        assert trace["summary"]["exact_repeats"] == first_count
+        for i, group in enumerate(trace["entries"], 1):
+            assert group["entry"] == i and group["file"] == Path(records[i - 1]["file"]).as_posix()
+            expected = ([dict(input=1, entry=i), dict(input=3, entry=i)] if i <= first_count
+                        else [dict(input=2, entry=i - first_count)])
+            assert group["origins"] == expected, group
         stats = json.loads(run("stats", combined))
         assert records == [row for db in paths for row in json.loads(db.read_bytes())], stats
         assert stats["exact_repeats"] == 0

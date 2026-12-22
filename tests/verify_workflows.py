@@ -45,6 +45,13 @@ def verify_pipelines(run, cli, root):
     assert json.loads(run("merge", "--", original.name, cwd=root)) == [row]
     assert json.loads(run("merge", "-", original, data=data)) == [command, row]
     assert json.loads(run("merge", "-", original, "--syntax", "posix", "-o", "-", data=data)) == [row]
+    report = json.loads(run("merge", "-", original, "--syntax", "posix", "--report", data=data))
+    assert report["inputs"] == ["-", str(original)]
+    assert report["summary"]["exact_repeats"] == 1
+    assert report["entries"][0]["origins"] == [dict(input=1, entry=1), dict(input=2, entry=1)]
+    assert "9007199254740993" not in str(report)
+    assert run("merge", original, "--report", "-o", "unused.json", cwd=root, status=2) == ""
+    assert not (root / "unused.json").exists()
     assert run("merge", "-", "-", data=normalized, status=2, stderr_contains=("only be read once",)) == ""
 
     inputs = []

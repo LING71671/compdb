@@ -126,14 +126,39 @@ fn comparison_value(value : Json) -> Json {
 /// Keep the first occurrence of each complete record, including extension
 /// fields. Different arguments or outputs remain distinct for the same file.
 pub fn merge(databases : Array[Array[Entry]]) -> Array[Entry] {
-  let seen = Map([])
+  merge_entries(databases)
+}
+
+///|
+/// Use the same identity and order for output and provenance. Ordinary
+/// merges do not allocate per-occurrence locations or file names.
+fn merge_entries(
+  databases : Array[Array[Entry]],
+  trace? : Array[MergeRecord],
+) -> Array[Entry] {
+  let seen : Map[String, Int32] = Map([])
   let entries = []
-  for db in databases {
-    for entry in db {
+  for input, db in databases {
+    for index, entry in db {
       let key = comparison_value(Json::object(entry.raw)).stringify()
-      if !seen.contains(key) {
-        seen[key] = true
-        entries.push(entry)
+      let position = match seen.get(key) {
+        Some(found) => found
+        None => {
+          let next = entries.length()
+          seen[key] = next
+          entries.push(entry)
+          if trace is Some(records) {
+            records.push({
+              entry: next + 1,
+              file: source_path(entry),
+              origins: [],
+            })
+          }
+          next
+        }
+      }
+      if trace is Some(records) {
+        records[position].origins.push({ input: input + 1, entry: index + 1, })
       }
     }
   }
