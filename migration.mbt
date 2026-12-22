@@ -53,6 +53,7 @@ fn relocate(
   quoting : Quoting?,
   rebase : Bool,
   database_dir : String?,
+  clangd : Bool,
   edits? : Array[Edit],
 ) -> Entry raise {
   let current = match quoting {
@@ -117,7 +118,12 @@ fn relocate(
     }
     obj["arguments"] = ToJson::to_json(rewritten)
   }
-  record(Json::object(obj))
+  let moved = record(Json::object(obj))
+  if clangd {
+    clangd_entry(moved)
+  } else {
+    moved
+  }
 }
 
 ///|
@@ -139,6 +145,7 @@ pub fn plan(
 /// A blocked entry appears only in review, never as a partial edit.
 /// With rebase_relative=true, compare relative operands from both workdirs.
 /// Pass an absolute database_dir to anchor relative working directories.
+/// With clangd=true, fields also lists the extension keys that will be dropped.
 pub fn plan_many(
   entries : Array[Entry],
   mappings : Array[Mapping],
@@ -146,6 +153,7 @@ pub fn plan_many(
   details~ : Bool = false,
   rebase_relative~ : Bool = false,
   database_dir? : String,
+  clangd~ : Bool = false,
 ) -> Plan raise {
   check_database_dir(database_dir)
   let rules = Mappings::new(mappings)
@@ -160,6 +168,7 @@ pub fn plan_many(
       quoting,
       rebase_relative,
       database_dir,
+      clangd,
       edits?,
     ) catch {
       e => {
@@ -172,6 +181,9 @@ pub fn plan_many(
       }
     }
     let fields = changed_fields(entry, mapped)
+    if clangd {
+      fields.append(extension_keys(entry))
+    }
     if fields.is_empty() {
       unchanged += 1
     } else {
@@ -196,19 +208,22 @@ pub fn remap(
 ///|
 /// Apply all mappings once to the original values. Rules may overlap or swap
 /// roots. A bad mapping or an ambiguous record rejects the entire database.
-/// Use the same rebase_relative and database_dir options as plan_many.
+/// Use the same rebase_relative, database_dir and clangd options as plan_many.
 pub fn remap_many(
   entries : Array[Entry],
   mappings : Array[Mapping],
   quoting? : Quoting,
   rebase_relative~ : Bool = false,
   database_dir? : String,
+  clangd~ : Bool = false,
 ) -> Array[Entry] raise {
   check_database_dir(database_dir)
   let rules = Mappings::new(mappings)
   let result = []
   for i, entry in entries {
-    let moved = relocate(entry, rules, quoting, rebase_relative, database_dir) catch {
+    let moved = relocate(
+      entry, rules, quoting, rebase_relative, database_dir, clangd,
+    ) catch {
       e => raise Failure("entry \{i+1}: \{error_message(e)}")
     }
     result.push(moved)

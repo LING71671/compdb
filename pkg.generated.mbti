@@ -6,7 +6,11 @@ import {
 }
 
 // Values
+pub fn clangd_entry(Entry) -> Entry raise
+
 pub fn encode(Array[Entry]) -> String
+
+pub fn extension_keys(Entry) -> Array[String]
 
 pub fn include_directories(Entry, quoting? : Quoting) -> Array[IncludeDirectory] raise
 
@@ -22,11 +26,11 @@ pub fn parse_records(String) -> Array[Result[Entry, String]] raise
 
 pub fn plan(Array[Entry], String, String, quoting? : Quoting, details? : Bool) -> Plan raise
 
-pub fn plan_many(Array[Entry], Array[Mapping], quoting? : Quoting, details? : Bool, rebase_relative? : Bool, database_dir? : String) -> Plan raise
+pub fn plan_many(Array[Entry], Array[Mapping], quoting? : Quoting, details? : Bool, rebase_relative? : Bool, database_dir? : String, clangd? : Bool) -> Plan raise
 
 pub fn remap(Array[Entry], String, String, quoting? : Quoting) -> Array[Entry] raise
 
-pub fn remap_many(Array[Entry], Array[Mapping], quoting? : Quoting, rebase_relative? : Bool, database_dir? : String) -> Array[Entry] raise
+pub fn remap_many(Array[Entry], Array[Mapping], quoting? : Quoting, rebase_relative? : Bool, database_dir? : String, clangd? : Bool) -> Array[Entry] raise
 
 pub fn resolve_directory(Entry, String) -> Entry raise
 
