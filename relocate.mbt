@@ -1,5 +1,8 @@
 ///|
 fn unix(path : String) -> String {
+  if !path.contains_char('\\') {
+    return path
+  }
   path.replace_all(old="\\", new="/")
 }
 
@@ -77,17 +80,17 @@ fn embedded_path(arg : String, old : String) -> Bool {
 fn remap_prefix_map(
   arg : String,
   flag : String,
-  mapping : StringView,
-  rules : Mappings,
+  mapping : String,
+  movement : Relocation,
 ) -> String raise {
   guard mapping.split_once("=") is Some((source, recorded)) &&
     !recorded.contains_char('=') else {
-    if rules.embedded(unix(arg)) {
+    if movement.rebase || movement.rules.embedded(unix(arg)) {
       raise Failure("ambiguous prefix map, expected \{flag}SOURCE=REPLACEMENT")
     }
     return arg
   }
-  let path = rules.replace(source.to_owned())
+  let path = movement.path(source.to_owned())
   guard !path.contains_char('=') else {
     raise Failure("relocated prefix map source contains '='")
   }
@@ -95,61 +98,54 @@ fn remap_prefix_map(
 }
 
 ///|
-fn remap_arg(arg : String, rules : Mappings) -> String raise {
-  let name = unix(arg)
-  // Check complete paths first. A POSIX directory can start with /D or /I.
-  if drive_absolute(name) || rules.matching(name) is Some(_) {
-    return rules.replace(arg)
-  }
-  if arg.has_prefix("-f") {
-    for
-      flag in [
-        "-fdebug-prefix-map=", "-ffile-prefix-map=", "-fmacro-prefix-map=",
-      ] {
-      if arg.strip_prefix(flag) is Some(mapping) {
-        return remap_prefix_map(arg, flag, mapping, rules)
+fn remap_arg(
+  arg : String,
+  operand : Operand,
+  movement : Relocation,
+) -> String raise {
+  match operand {
+    Input => if arg == "-" { arg } else { movement.path(arg) }
+    PrefixMap(flag, mapping) => remap_prefix_map(arg, flag, mapping, movement)
+    Path(flag, path, attached) => {
+      if path == "-" || path.is_empty() {
+        return arg
+      }
+      if include_flag(flag) &&
+        (path.has_prefix("=") || path.has_prefix("$SYSROOT")) {
+        if movement.rebase || movement.rules.embedded(unix(path)) {
+          raise Failure(
+            "sysroot-relative search path requires an explicit directory",
+          )
+        }
+        return arg
+      }
+      // A longer option may share a short prefix such as -o. Do not
+      // accidentally rewrite -option=/work as a relative output file.
+      let name = unix(path)
+      if !absolute(name) && movement.rules.embedded(name) {
+        raise Failure("unrecognized embedded compiler path")
+      }
+      let value = movement.path(path)
+      if attached {
+        flag + value
+      } else {
+        value
       }
     }
-  }
-  // A colon before any assignment distinguishes /UNKNOWN:path from
-  // a literal macro such as /DROOT=C:\work.
-  if arg.has_prefix("/") &&
-    arg.split_once(":") is Some((flag, path)) &&
-    !flag.contains_char('=') {
-    if flag.compare_ignore_ascii_case("/LIBPATH") == 0 {
-      return flag.to_owned() + ":" + rules.replace(path.to_owned())
-    }
-  } else if arg.has_prefix("-D") ||
-    arg.has_prefix("-U") ||
-    arg.has_prefix("/D") ||
-    arg.has_prefix("/U") {
-    return arg
-  }
-  let mut operand = name
-  for
-    flag in [
-      "-fmodule-map-file=", "-fmodules-cache-path=", "-resource-dir=", "-imsvc",
-      "/external:I", "/Fd", "/FI", "/Fp", "--sysroot=", "--gcc-toolchain=", "-isystem",
-      "-iquote", "-idirafter", "-iframework", "-isysroot", "-include-pch", "-include",
-      "-imacros", "-I", "-L", "-F", "-o", "-MF", "/I", "/Fo", "@",
-    ] {
-    if arg.strip_prefix(flag) is Some(tail) {
-      let path = tail.to_owned()
-      operand = unix(path)
-      if absolute(operand) {
-        return flag + rules.replace(path)
+    Bare => {
+      let name = unix(arg)
+      if drive_absolute(name) || movement.rules.matching(name) is Some(_) {
+        return movement.rules.replace(arg)
       }
-      // A longer option may share a prefix with a short flag such as -o.
-      // Still check the tail of -option=/work without flagging -I../work.
-      break
+      if movement.rules.embedded(name) {
+        raise Failure("unrecognized embedded compiler path")
+      }
+      if name.contains_char('/') && !name.has_prefix("-") {
+        return movement.path(arg)
+      }
+      arg
     }
   }
-  // Plain relative operands like ../work/a.c can contain the string /work.
-  // Slash-prefixed switches such as /CUSTOM:C:/work are not POSIX paths.
-  if rules.embedded(operand) {
-    raise Failure("unrecognized embedded compiler path")
-  }
-  arg
 }
 
 ///|

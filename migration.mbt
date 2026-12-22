@@ -51,11 +51,29 @@ fn relocate(
   entry : Entry,
   rules : Mappings,
   quoting : Quoting?,
+  rebase : Bool,
+  database_dir : String?,
   edits? : Array[Edit],
 ) -> Entry raise {
   let current = match quoting {
     Some(style) => normalize_entry(entry, style)
     None => entry
+  }
+  let before = if database_dir is Some(dir) &&
+    !absolute(unix(current.directory)) {
+    lexical_path(under_directory(dir, current.directory))
+  } else {
+    current.directory
+  }
+  if rebase && !absolute(unix(before)) {
+    raise Failure(
+      "rebasing requires an absolute working directory. Resolve the database directory first",
+    )
+  }
+  if rebase && current.command is Some(_) {
+    raise Failure(
+      "rebasing a command requires --syntax windows or --syntax posix",
+    )
   }
   if current.command is Some(command) && rules.mentions(command) {
     raise Failure(
@@ -68,39 +86,30 @@ fn relocate(
     }
   }
 
+  let after = rules.replace(before)
+  let movement = Relocation::{ rules, before, after, rebase, }
   fn map_path(field : String, path : String) -> Json raise {
-    let mapped = rules.replace(path)
+    let mapped = movement.path(path)
     note(field, path, mapped, None)
     Json::string(mapped)
   }
 
   let obj = current.raw.copy()
-  obj["directory"] = map_path("directory", current.directory)
+  note("directory", current.directory, after, None)
+  obj["directory"] = Json::string(after)
   obj["file"] = map_path("file", current.file)
   if current.output is Some(output) {
     obj["output"] = map_path("output", output)
   }
   if current.arguments is Some(args) {
-    let rewritten = []
-    let mut macro_value = false
-    for i, arg in args {
-      // The value of a separate -D or /D is literal, just like -DNAME=...
-      if macro_value {
-        rewritten.push(arg)
-        macro_value = false
-        continue
+    let rewritten = args.copy()
+    visit_operands(args, current.file, Some(rules), (i, operand) => {
+      let value = remap_arg(args[i], operand, movement)
+      if args[i] != value {
+        note("arguments", args[i], value, Some(i + 1))
+        rewritten[i] = value
       }
-      if i > 0 && (arg == "-D" || arg == "/D") {
-        rewritten.push(arg)
-        macro_value = true
-        continue
-      }
-      let value = remap_arg(arg, rules) catch {
-        e => raise Failure("argument \{i+1}: \{error_message(e)}")
-      }
-      note("arguments", arg, value, Some(i + 1))
-      rewritten.push(value)
-    }
+    })
     if current.command is Some(_) && args != rewritten {
       raise Failure(
         "entry also has an opaque command. Supply --syntax to verify it first",
@@ -128,19 +137,31 @@ pub fn plan(
 ///|
 /// Preview simultaneous mappings. The longest matching directory wins.
 /// A blocked entry appears only in review, never as a partial edit.
+/// With rebase_relative=true, compare relative operands from both workdirs.
+/// Pass an absolute database_dir to anchor relative working directories.
 pub fn plan_many(
   entries : Array[Entry],
   mappings : Array[Mapping],
   quoting? : Quoting,
   details~ : Bool = false,
+  rebase_relative~ : Bool = false,
+  database_dir? : String,
 ) -> Plan raise {
+  check_database_dir(database_dir)
   let rules = Mappings::new(mappings)
   let changes = []
   let review = []
   let mut unchanged = 0
   for i, entry in entries {
     let edits = if details { Some([]) } else { None }
-    let mapped = relocate(entry, rules, quoting, edits?) catch {
+    let mapped = relocate(
+      entry,
+      rules,
+      quoting,
+      rebase_relative,
+      database_dir,
+      edits?,
+    ) catch {
       e => {
         review.push(Review::{
           entry: i + 1,
@@ -175,15 +196,19 @@ pub fn remap(
 ///|
 /// Apply all mappings once to the original values. Rules may overlap or swap
 /// roots. A bad mapping or an ambiguous record rejects the entire database.
+/// Use the same rebase_relative and database_dir options as plan_many.
 pub fn remap_many(
   entries : Array[Entry],
   mappings : Array[Mapping],
   quoting? : Quoting,
+  rebase_relative~ : Bool = false,
+  database_dir? : String,
 ) -> Array[Entry] raise {
+  check_database_dir(database_dir)
   let rules = Mappings::new(mappings)
   let result = []
   for i, entry in entries {
-    let moved = relocate(entry, rules, quoting) catch {
+    let moved = relocate(entry, rules, quoting, rebase_relative, database_dir) catch {
       e => raise Failure("entry \{i+1}: \{error_message(e)}")
     }
     result.push(moved)

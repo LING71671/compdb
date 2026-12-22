@@ -65,7 +65,8 @@ pub fn parse_mappings(source : String) -> Array[Mapping] raise {
 /// through another rule, even for swaps and nested build trees.
 fn Mappings::matching(self : Mappings, name : String) -> Mapping? {
   for rule in self.rules {
-    if name == rule.from || name.has_prefix(rule.from + "/") {
+    if name.strip_prefix(rule.from) is Some(rest) &&
+      (rest.is_empty() || rest.has_prefix("/")) {
       return Some(rule)
     }
   }
@@ -75,7 +76,16 @@ fn Mappings::matching(self : Mappings, name : String) -> Mapping? {
 ///|
 fn Mappings::replace(self : Mappings, path : String) -> String raise {
   let name = unix(path)
-  guard self.matching(name) is Some(rule) else { return path }
+  let selected = self.matching(name)
+  if absolute(name) && (name.contains("/.") || name.contains("//")) {
+    let normalized = lexical_path(name)
+    if selected.map(m => m.from) != self.matching(normalized).map(m => m.from) {
+      raise Failure(
+        "dot components or extra separators change the matching directory mapping",
+      )
+    }
+  }
+  guard selected is Some(rule) else { return path }
   let suffix = name[rule.from.length():]
   let mut depth = 0
   for part in suffix.split("/") {

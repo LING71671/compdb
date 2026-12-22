@@ -8,6 +8,8 @@ import {
 // Values
 pub fn encode(Array[Entry]) -> String
 
+pub fn include_directories(Entry, quoting? : Quoting) -> Array[IncludeDirectory] raise
+
 pub fn merge(Array[Array[Entry]]) -> Array[Entry]
 
 pub fn normalize_entry(Entry, Quoting) -> Entry raise
@@ -20,11 +22,11 @@ pub fn parse_records(String) -> Array[Result[Entry, String]] raise
 
 pub fn plan(Array[Entry], String, String, quoting? : Quoting, details? : Bool) -> Plan raise
 
-pub fn plan_many(Array[Entry], Array[Mapping], quoting? : Quoting, details? : Bool) -> Plan raise
+pub fn plan_many(Array[Entry], Array[Mapping], quoting? : Quoting, details? : Bool, rebase_relative? : Bool, database_dir? : String) -> Plan raise
 
 pub fn remap(Array[Entry], String, String, quoting? : Quoting) -> Array[Entry] raise
 
-pub fn remap_many(Array[Entry], Array[Mapping], quoting? : Quoting) -> Array[Entry] raise
+pub fn remap_many(Array[Entry], Array[Mapping], quoting? : Quoting, rebase_relative? : Bool, database_dir? : String) -> Array[Entry] raise
 
 pub fn resolve_directory(Entry, String) -> Entry raise
 
@@ -60,6 +62,13 @@ pub struct Entry {
   arguments : Array[String]?
   command : String?
   // private fields
+}
+
+#derive(@json.ToJson)
+pub struct IncludeDirectory {
+  argument : Int32
+  flag : String
+  path : String
 }
 
 #derive(@json.ToJson)
